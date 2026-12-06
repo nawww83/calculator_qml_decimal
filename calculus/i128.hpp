@@ -449,6 +449,8 @@ public:
         assert(rhs != 0);
         const I128 &X = *this;
         const u64 Y = rhs;
+        if (rhs == 0)
+            return {I128{0}, 0};
         if (X.is_overflow())
         {
             I128 result;
@@ -475,6 +477,8 @@ public:
     std::pair<I128, I128> operator/(const I128 &rhs) const
     {
         assert(!rhs.is_zero());
+        if (rhs.is_zero())
+            return {I128{0}, I128{0}};
         const I128 &X = *this;
         const I128 &Y = rhs;
         if (X.is_overflow() || Y.is_overflow())

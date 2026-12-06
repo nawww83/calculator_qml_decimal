@@ -8,8 +8,11 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -361,8 +364,15 @@ inline constexpr u64 div_internal(u64 h, u64 l, u64 d, u64 *r) noexcept
 template <bool Q, bool R>
 inline constexpr U128 U128::divide_manual(const U128 &dividend, const U128 &divisor, U128 *rem_out) noexcept
 {
+    // Деление на ноль — нарушение предусловия. В release возвращаем нули,
+    // чтобы не получить SIGFPE (поведение согласовано с divide()).
+    assert(divisor != U128(0));
     if (divisor == U128(0))
-        return {0, 0};
+    {
+        if (rem_out)
+            *rem_out = U128{0, 0};
+        return U128{0, 0};
+    }
     if (divisor.mHigh == 0)
     {
         u64 r0, r1, q1 = div_internal(0, dividend.mHigh, divisor.mLow, &r0), q0 = div_internal(r0, dividend.mLow, divisor.mLow, &r1);
@@ -395,19 +405,29 @@ inline constexpr U128 U128::divide_manual(const U128 &dividend, const U128 &divi
 template <bool Q, bool R>
 inline constexpr U128 U128::divide(const U128 &dividend, const U128 &divisor, U128 *rem_out) noexcept
 {
+    assert(divisor != U128(0));
 #if defined(__SIZEOF_INT128__)
     if (!std::is_constant_evaluated())
     {
         auto a = dividend.to_u128(), b = divisor.to_u128();
         if (b == 0)
-            return {0, 0};
+        {
+            if (rem_out)
+                *rem_out = U128{0, 0};
+            return U128{0, 0};
+        }
         if constexpr (R)
             if (rem_out)
             {
                 auto r = a % b;
                 *rem_out = {(u64)r, (u64)(r >> 64)};
             }
-        return Q ? U128((u64)(a / b), (u64)((a / b) >> 64)) : U128(0);
+        if constexpr (Q)
+        {
+            const auto q = a / b;
+            return U128((u64)q, (u64)(q >> 64));
+        }
+        return U128(0);
     }
 #endif
     return divide_manual<Q, R>(dividend, divisor, rem_out);
@@ -509,6 +529,14 @@ public:
     static constexpr bool is_integer = true;
     static constexpr bool is_exact = true;
     static constexpr bool has_infinity = false;
+    static constexpr bool has_quiet_NaN = false;
+    static constexpr bool has_signaling_NaN = false;
+    static constexpr std::float_denorm_style has_denorm = std::denorm_absent;
+    static constexpr bool has_denorm_loss = false;
+    static constexpr std::float_round_style round_style = std::round_toward_zero;
+    static constexpr bool is_iec559 = false;
+    static constexpr bool is_bounded = true;
+    static constexpr bool is_modulo = true;
 
     static constexpr bignum::u128::U128 min() noexcept { return {0, 0}; }
     static constexpr bignum::u128::U128 max() noexcept { return bignum::u128::U128::max(); }
@@ -516,6 +544,16 @@ public:
 
     static constexpr int digits = 128;
     static constexpr int digits10 = 38; // 10^38 < 2^128
+    static constexpr int max_digits10 = 0; // для целочисленных типов не используется
+    static constexpr int radix = 2;
+
+    static constexpr int min_exponent = 0;
+    static constexpr int min_exponent10 = 0;
+    static constexpr int max_exponent = 0;
+    static constexpr int max_exponent10 = 0;
+
+    static constexpr bool traps = false;
+    static constexpr bool tinyness_before = false;
 };
 }
 
@@ -527,16 +565,24 @@ concept IsBigInt = std::is_integral_v<T> || requires(T a) {
     { a.high() };
 };
 
+/**
+ * @brief Размер типа Big Integers в битах.
+ */
 template<typename T>
 inline constexpr size_t bit_size() {
     if constexpr (std::is_integral_v<T>) return sizeof(T) * 8;
-    if constexpr (requires(T a) { a.low(); }) {
+    // Явно заданная ширина (например, у ULOW), чтобы не выводить её из low()/high().
+    else if constexpr (requires { T::WIDTH; }) return T::WIDTH;
+    else if constexpr (requires(T a) { a.low(); }) {
         using LowT = std::decay_t<decltype(std::declval<T>().low())>;
         return bit_size<LowT>() * 2;
     }
     return 0;
 }
 
+/**
+ * @brief Количество ведущих нулей у числа Big Integers.
+ */
 template <typename T>
 inline constexpr int countl_zero_generic(const T &val) {
     if constexpr (std::is_integral_v<T>) {
@@ -557,6 +603,9 @@ inline constexpr int countl_zero_generic(const T &val) {
     return 0; // Заглушка для constexpr
 }
 
+/**
+ * @brief Обобщенное деление с остатком для Big Integers.
+ */
 template <typename T>
 inline constexpr std::pair<T, T> div_rem(const T& a, const T& b) {
     // Случай А: Возвращает пару (UBig)
@@ -576,6 +625,9 @@ inline constexpr std::pair<T, T> div_rem(const T& a, const T& b) {
     }
 }
 
+/**
+ * @brief Обобщенная функция вычисления остатка от деления двух Big Integers.
+ */
 template <typename T>
 inline constexpr T get_rem_generic(const T &a, const T &b) {
     if constexpr (std::is_integral_v<T>) return a % b;
@@ -583,6 +635,9 @@ inline constexpr T get_rem_generic(const T &a, const T &b) {
     else return div_rem(a, b).second;
 }
 
+/**
+ * @brief Вычисляет [Q, R] = 2^w / x, где 2^w - это есть ноль для целого беззнакового типа U (U128, UBig).
+ */
 template <IsBigInt U>
 inline std::pair<U, U> reciprocal_and_extend(U x) {
     if (x == U{0}) return {U{0}, U{0}};
@@ -604,6 +659,13 @@ inline std::pair<U, U> reciprocal_and_extend(U x) {
     return {Q, R};
 }
 
+/**
+ * @brief Добавляет к остатку дельту по заданному модулю: r = (r + delta) mod m.
+ * @param r Остаток.
+ * @param delta Дельта.
+ * @param m Модуль.
+ * @param r_rec Заранее вычисленная величина 2^w / m (для учета переполнения суммы).
+ */
 template <IsBigInt U>
 inline U smart_remainder_adder(U &r, const U &delta, const U &m, const U &r_rec) {
     const U delta_m = get_rem_generic(delta, m);

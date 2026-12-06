@@ -2,6 +2,7 @@
 
 #include "u128.hpp"
 #include "ubig.hpp"
+#include "u128_utils.hpp"
 #include <atomic>
 #include <map> // std::map
 #include <optional>
@@ -393,8 +394,9 @@ inline U128 nroot(const U128 &x, unsigned m)
     U128 m_val{m};
 
     for (;;) {
-        U128 p = int_power_fast(x0, m - 1);
-        U128 quotient = (p == 0) ? U128{0} : (x / p);
+        bool p_overflow = false;
+        U128 p = ::u128_utils::int_power_fast(x0, m - 1, &p_overflow);
+        U128 quotient = (p_overflow || p == 0) ? U128{0} : (x / p);
 
         U128 x1;
         if (x0 > quotient) {
@@ -458,15 +460,7 @@ inline T gcd(T x, T y)
  */
 inline bool is_quadratic_residue(const U128& x, const U128& p)
 {
-    const auto rx = x % p;
-    U128 y2 = 0;
-    for (U128 y = 0; y < p; y++)
-    {
-        if (const auto& ry2 = y2 % p; ry2 == rx)
-            return true;
-        y2 += (y + y + U128{1});
-    }
-    return false;
+    return ::u128_utils::is_quadratic_residue(x, p);
 }
 
 /**
@@ -474,20 +468,7 @@ inline bool is_quadratic_residue(const U128& x, const U128& p)
  */
 inline std::pair<U128, U128> sqrt_mod(const U128& x, const U128& p)
 {
-    U128 result[2];
-    int idx = 0;
-    const auto& rx = x % p;
-    U128 y2 = 0;
-    for (U128 y = 0; y < p; y++)
-    {
-        if (const auto& ry2 = y2 % p; ry2 == rx)
-            result[idx++] = y;
-        y2 += (y + y + U128{1});
-        if (idx == 2) break;
-    }
-    if (idx == 1)
-        result[1] = result[0];
-    return std::make_pair(result[0], result[1]);
+    return ::u128_utils::sqrt_mod(x, p);
 }
 
 /**

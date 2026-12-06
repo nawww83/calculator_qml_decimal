@@ -14,6 +14,7 @@
 #include <limits>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include "u128.hpp" // generic
@@ -246,26 +247,26 @@ public:
     // --- Умножение ---
     static constexpr UBig mult_ext(const Half &x, const Half &y) noexcept
     {
-        constexpr int Q = WIDTH / 4; // Четверть ширины N-битного числа.
-        Half MASK = (Half{1} << Q) - Half{1};
-        Half x_low = x & MASK;
-        Half y_low = y & MASK;
-        Half x_high = x >> Q;
-        Half y_high = y >> Q;
-        Half t1 = x_low * y_low;
-        Half t = t1 >> Q;
-        Half t21 = x_low * y_high;
-        Half q = t21 >> Q;
-        Half p = t21 & MASK;
-        Half t22 = x_high * y_low;
-        Half s = t22 >> Q;
-        Half r = t22 & MASK;
-        Half t3 = x_high * y_high;
+        constexpr uint32_t Q = WIDTH / 4; // Четверть ширины N-битного числа.
+        const Half MASK = static_cast<Half>((Half{1} << Q) - Half{1});
+        const Half x_low = static_cast<Half>(x & MASK);
+        const Half y_low = static_cast<Half>(y & MASK);
+        const Half x_high = static_cast<Half>(x >> Q);
+        const Half y_high = static_cast<Half>(y >> Q);
+        const Half t1 = static_cast<Half>(x_low * y_low);
+        const Half t = static_cast<Half>(t1 >> Q);
+        const Half t21 = static_cast<Half>(x_low * y_high);
+        const Half q = static_cast<Half>(t21 >> Q);
+        const Half p = static_cast<Half>(t21 & MASK);
+        const Half t22 = static_cast<Half>(x_high * y_low);
+        const Half s = static_cast<Half>(t22 >> Q);
+        const Half r = static_cast<Half>(t22 & MASK);
+        const Half t3 = static_cast<Half>(x_high * y_high);
         UBig result{t1};
-        Half div = (q + s) + ((p + r + t) >> Q);
-        auto p1 = t21 << Q;
-        auto p2 = t22 << Q;
-        Half mod = p1 + p2;
+        const Half div = static_cast<Half>((q + s) + ((p + r + t) >> Q));
+        const Half p1 = static_cast<Half>(t21 << Q);
+        const Half p2 = static_cast<Half>(t22 << Q);
+        const Half mod = static_cast<Half>(p1 + p2);
         result.mLow += mod;
         result.mHigh += div;
         result.mHigh += t3;
@@ -279,19 +280,19 @@ public:
     static constexpr UBig square_ext(const Half &x) noexcept
     {
         constexpr uint32_t Q = WIDTH / 4; // Четверть ширины N-битного числа.
-        Half MASK = (Half{1} << Q) - Half{1};
-        Half x_low = x & MASK;
-        Half x_high = x >> Q;
-        Half t1 = x_low * x_low;
-        Half t = t1 >> Q;
-        Half t21 = x_low * x_high;
-        Half q = t21 >> Q;
-        Half p = t21 & MASK;
-        Half t3 = x_high * x_high;
+        const Half MASK = static_cast<Half>((Half{1} << Q) - Half{1});
+        const Half x_low = static_cast<Half>(x & MASK);
+        const Half x_high = static_cast<Half>(x >> Q);
+        const Half t1 = static_cast<Half>(x_low * x_low);
+        const Half t = static_cast<Half>(t1 >> Q);
+        const Half t21 = static_cast<Half>(x_low * x_high);
+        const Half q = static_cast<Half>(t21 >> Q);
+        const Half p = static_cast<Half>(t21 & MASK);
+        const Half t3 = static_cast<Half>(x_high * x_high);
         UBig result{t1};
-        Half div = (q << 1) + (((p << 1) + t) >> Q);
-        auto p1 = t21 << Q;
-        Half mod = p1 << 1;
+        const Half div = static_cast<Half>((q << 1) + (((p << 1) + t) >> Q));
+        const Half p1 = static_cast<Half>(t21 << Q);
+        const Half mod = static_cast<Half>(p1 << 1);
         result.mLow += mod;
         result.mHigh += div;
         result.mHigh += t3;
@@ -304,8 +305,8 @@ public:
     constexpr UBig operator*(const UBig &other) const noexcept
     {
         UBig res = UBig::mult_ext(mLow, other.mLow);
-        res.mHigh += (mLow * other.mHigh);
-        res.mHigh += (mHigh * other.mLow);
+        res.mHigh += static_cast<Half>(mLow * other.mHigh);
+        res.mHigh += static_cast<Half>(mHigh * other.mLow);
         return res;
     }
     constexpr UBig &operator*=(const UBig &other) noexcept { return *this = (*this * other); }
@@ -385,6 +386,8 @@ public:
     constexpr std::pair<UBig, UBig> operator/(const UBig &other) const
     {
         assert(other != UBig{0});
+        if (other == UBig{0})
+            return {UBig{0}, UBig{0}};
 
         if (*this < other)
             return {UBig{0}, *this};
@@ -451,6 +454,8 @@ public:
     constexpr std::pair<UBig, Half> operator/(const Half &other) const
     {
         assert(other != Half{0});
+        if (other == Half{0})
+            return {UBig{0}, Half{0}};
 
         if (other == Half{1})
             return {*this, Half{0}};
@@ -503,63 +508,31 @@ public:
         }
         else
         {
-            // --- Резервный авторский итеративный метод (для ширин, не кратных 64) ---
-            UBig X = *this;
-            const UBig X_old = X;
-            UBig Q{0};
-            Half R{0};
+            // --- Универсальное поразрядное деление (для ширин, не кратных 64) ---
+            // Восстанавливающее деление: на каждом шаге сдвигаем остаток и
+            // добавляем очередной бит делимого. Работает для любого Half,
+            // у которого есть сдвиги, &, |, - и сравнения.
+            Half rem{0};
+            UBig quot{0};
 
-            std::pair<Half, Half> rcp = bignum::generic::reciprocal_and_extend(other);
-            const Half rcp_compl = other - rcp.second;
-
-            const bool make_inverse = rcp_compl < rcp.second;
-            if (make_inverse)
-                ++(rcp.first);
-
-            for (;;)
+            for (uint32_t i = WIDTH; i-- > 0;)
             {
-                const bool x_has_high = (X.mHigh != Half{0});
+                // Старший бит остатка перед сдвигом: если он установлен, то
+                // 2*rem + bit заведомо >= other (other <= 2^HALF_WIDTH - 1).
+                const bool carry = (rem >> (HALF_WIDTH - 1)) != Half{0};
+                rem <<= 1;
 
-                if (x_has_high)
-                    Q += mult_ext(X.mHigh, rcp.first);
+                const Half src = (i >= HALF_WIDTH) ? mHigh : mLow;
+                const Half bit = static_cast<Half>((src >> (i % HALF_WIDTH)) & Half{1});
+                rem |= bit;
 
-                Q += UBig(get_quotient(X.mLow, other));
-
-                const Half carry = bignum::generic::smart_remainder_adder(R, X.mLow, other, rcp.second);
-                Q += UBig(carry);
-
-                if (x_has_high)
+                if (carry || rem >= other)
                 {
-                    X = mult_ext(X.mHigh, make_inverse ? rcp_compl : rcp.second);
+                    rem -= other;
+                    quot |= UBig{Half{1}} << i;
                 }
-                else
-                {
-                    X = UBig{0};
-                }
-
-                if (X != UBig{0})
-                {
-                    if (make_inverse)
-                    {
-                        Q = -Q;
-                        R = other - R;
-                    }
-                    continue;
-                }
-
-                if (Q > X_old)
-                {
-                    Q = -Q;
-                    R = other - R;
-                    if (R == other)
-                    {
-                        R = Half{0};
-                        Q.inc();
-                    }
-                }
-                break;
             }
-            return {Q, R};
+            return {quot, rem};
         }
     }
 
@@ -580,22 +553,21 @@ public:
          */
     [[nodiscard]] constexpr uint32_t countl_zero() const noexcept
     {
-        // Если старшая часть не ноль, считаем нули в ней.
-        // Если ноль — прибавляем всю ширину старшей части к нулям в младшей.
-        if (mHigh != 0)
+        auto clz = [](const Half &val) -> uint32_t
         {
             if constexpr (requires(Half l) { l.countl_zero(); })
-                return mHigh.countl_zero();
+                return static_cast<uint32_t>(val.countl_zero());
+            else if constexpr (std::is_integral_v<Half>)
+                return static_cast<uint32_t>(std::countl_zero(static_cast<std::make_unsigned_t<Half>>(val)));
             else
-                return std::countl_zero(static_cast<uint64_t>(mHigh));
-        }
-        uint32_t l_zeros = 0;
-        if constexpr (requires(Half l) { l.countl_zero(); })
-            l_zeros = mLow.countl_zero();
-        else
-            l_zeros = std::countl_zero(static_cast<uint64_t>(mLow));
+                return static_cast<uint32_t>(std::countl_zero(static_cast<uint64_t>(val)));
+        };
 
-        return HALF_WIDTH + l_zeros;
+        // Если старшая часть не ноль, считаем нули в ней.
+        // Если ноль — прибавляем всю ширину старшей части к нулям в младшей.
+        if (mHigh != Half{0})
+            return clz(mHigh);
+        return HALF_WIDTH + clz(mLow);
     }
 
     /**
@@ -603,20 +575,19 @@ public:
          */
     [[nodiscard]] constexpr uint32_t countr_zero() const noexcept
     {
-        if (mLow != 0)
+        auto ctz = [](const Half &val) -> uint32_t
         {
             if constexpr (requires(Half l) { l.countr_zero(); })
-                return mLow.countr_zero();
+                return static_cast<uint32_t>(val.countr_zero());
+            else if constexpr (std::is_integral_v<Half>)
+                return static_cast<uint32_t>(std::countr_zero(static_cast<std::make_unsigned_t<Half>>(val)));
             else
-                return std::countr_zero(static_cast<uint64_t>(mLow));
-        }
-        uint32_t r_zeros = 0;
-        if constexpr (requires(Half l) { l.countr_zero(); })
-            r_zeros = mHigh.countr_zero();
-        else
-            r_zeros = std::countr_zero(static_cast<uint64_t>(mHigh));
+                return static_cast<uint32_t>(std::countr_zero(static_cast<uint64_t>(val)));
+        };
 
-        return HALF_WIDTH + r_zeros;
+        if (mLow != Half{0})
+            return ctz(mLow);
+        return HALF_WIDTH + ctz(mHigh);
     }
 
     /**
@@ -624,12 +595,14 @@ public:
          */
     [[nodiscard]] constexpr uint32_t popcount() const noexcept
     {
-        auto pc = [](const Half &val)
+        auto pc = [](const Half &val) -> uint32_t
         {
             if constexpr (requires { val.popcount(); })
-                return val.popcount();
+                return static_cast<uint32_t>(val.popcount());
+            else if constexpr (std::is_integral_v<Half>)
+                return static_cast<uint32_t>(std::popcount(static_cast<std::make_unsigned_t<Half>>(val)));
             else
-                return std::popcount(static_cast<uint64_t>(val));
+                return static_cast<uint32_t>(std::popcount(static_cast<uint64_t>(val)));
         };
         return pc(mHigh) + pc(mLow);
     }
@@ -812,8 +785,9 @@ public:
     }
 
     /**
-         * @brief Рекурсивное преобразование в десятичную строку.
-         * Использует деление всего числа на 10^18 для точности.
+         * @brief Преобразование в десятичную строку.
+         * @details Универсально для любой "половинки": делим на 10 и берём
+         *          остаток (0..9), пока число не станет нулём.
          */
     [[nodiscard]] std::string toString() const
     {
@@ -821,83 +795,36 @@ public:
             return "0";
 
         UBig copy = *this;
-        std::string final_res = "";
+        std::string res;
+        res.reserve(2 * HALF_WIDTH); // 2*HALF_WIDTH бит ~ не более 0.602*2*HALF_WIDTH цифр
 
-        // Используем 10^18 как базу. Она гарантированно влезает в uint64_t
-        // и позволяет удобно дополнять нулями.
-        const uint64_t base_val = 1000000000000000000ULL;
-        const Half base_low{base_val};
-
+        const UBig ten{Half{10}};
         while (copy > UBig{0})
         {
-            // Вызываем ваше половинчатое деление (UBig / Half)
-            // Оно возвращает пару {UBig quotient, Half remainder}
-            auto [q, r] = copy / base_low;
-
-            // Превращаем остаток r в строку.
-            // Если Half - это u64, используем std::to_string.
-            // Если Half - это U128, вызываем r.toString().
-            std::string part;
-            if constexpr (std::is_same_v<Half, uint64_t>)
-            {
-                part = std::to_string(r);
-            }
-            else
-            {
-                part = r.toString();
-            }
-
-            // Если это не последний (самый старший) кусок,
-            // дополняем его ведущими нулями до 18 знаков.
-            if (q > UBig{0})
-            {
-                if (part.length() < 18)
-                {
-                    part = std::string(18 - part.length(), '0') + part;
-                }
-            }
-
-            final_res = part + final_res;
+            auto [q, r] = copy / ten;
+            res.push_back(static_cast<char>('0' + r.to_uint64()));
             copy = q;
         }
 
-        return final_res;
+        std::reverse(res.begin(), res.end());
+        return res;
     }
 
     static constexpr UBig fromString(std::string_view s)
     {
-        if (s.empty())
-            return UBig{0};
-
         size_t p = 0;
         while (p < s.length() && (s[p] == ' ' || s[p] == '+'))
             p++;
 
         UBig res{0};
+        const UBig ten{uint64_t{10}};
 
-        // Для U256 (где Half=U128) мы можем эффективно
-        // обрабатывать строки блоками по 18 цифр,
-        // используя уже готовый оператор * и + самого UBig.
-        while (p < s.length())
+        for (; p < s.length(); ++p)
         {
-            uint64_t block_val = 0;
-            uint64_t multiplier = 1;
-
-            size_t end = std::min(p + 18, s.length());
-            for (; p < end; ++p)
-            {
-                if (s[p] < '0' || s[p] > '9')
-                    break;
-                block_val = block_val * 10 + (s[p] - '0');
-                multiplier *= 10;
-            }
-
-            // Используем арифметику UBig: res = res * multiplier + block_val
-            // multiplier автоматически преобразуется в UBig через конструктор от u64
-            res = (res * UBig(multiplier)) + UBig(block_val);
-
-            if (p < s.length() && (s[p] < '0' || s[p] > '9'))
+            const char c = s[p];
+            if (c < '0' || c > '9')
                 break;
+            res = res * ten + UBig{static_cast<uint64_t>(c - '0')};
         }
         return res;
     }

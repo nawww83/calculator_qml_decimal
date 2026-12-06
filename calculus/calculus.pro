@@ -38,6 +38,7 @@ HEADERS += \
     ulow.hpp \
     siqs.hpp \
     defines.h \
+    u128_utils.hpp \
     u128_utils.h
 
 # Default rules for deployment.
