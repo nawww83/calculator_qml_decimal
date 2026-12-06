@@ -273,10 +273,11 @@ inline U128 isqrt(const U128 &x, bool &exact)
     // --- Быстрый путь для GCC / Clang / Linux ---
     unsigned __int128 v = (static_cast<unsigned __int128>(x.high()) << 64) | x.low();
 
-    // Подсчет значащих бит через встроенную функцию GCC
-    uint32_t bits = 128 - __builtin_clzll(static_cast<unsigned long long>(v >> 64) ? (v >> 64) : v);
-    if (static_cast<unsigned long long>(v >> 64))
-        bits += 64;
+    // Начальное приближение сверху: 2^ceil(bits/2), где bits — реальная
+    // разрядность x. Прежний подсчёт через __builtin_clzll давал bits + 64,
+    // поэтому стартовое значение было завышено в 2^32 раза: результат
+    // оставался верным, но метод Ньютона делал ~32 лишние итерации.
+    uint32_t bits = x.bit_width();
 
     unsigned __int128 x0 = static_cast<unsigned __int128>(1) << ((bits + 1) / 2);
     unsigned __int128 x1;
