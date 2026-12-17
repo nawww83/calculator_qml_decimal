@@ -266,6 +266,7 @@ void AppCore::process(int requested_operation, QString input_value)
     static auto space_regex = QRegularExpression{
         "\\s", QRegularExpression::UseUnicodePropertiesOption};
     input_value.remove(space_regex);
+    const bool input_is_empty = input_value.isEmpty();
     dec_n::Decimal val;
     val.SetStringRepresentation(input_value.toStdString());
 
@@ -273,7 +274,10 @@ void AppCore::process(int requested_operation, QString input_value)
         updateUIWithError(Errors::NOT_FINITE);
         return;
     }
-    if (val.IsNotANumber()) {
+    // Пустое поле ввода — это не «Не число»: после сброса или ошибки
+    // (например, переполнения) операции с пустым дисплеем обрабатываются
+    // ниже как отсутствие ввода, без лишней ошибки.
+    if (val.IsNotANumber() && !input_is_empty) {
         updateUIWithError(Errors::NOT_A_NUMBER);
         return;
     }
