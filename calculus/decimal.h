@@ -16,7 +16,7 @@ using namespace bignum::i128;
 
 constexpr int undigits(char d) {
     if (d >= '0' && d <= '9') return d - '0';
-    return 0;
+    return -1;
 }
 
 namespace chars {
@@ -140,6 +140,17 @@ public:
 
 using U256 = bignum::UBig<U128>;
 
+/**
+ * @brief Режим округления дробной части при отображении.
+ * Соответствует переключателю бухгалтерских калькуляторов:
+ * ↓ (отбрасывание), 5/4 (математическое), ↑ (вверх от нуля).
+ */
+enum class RoundingMode {
+    TRUNCATE = 0,
+    HALF_UP = 1,
+    UP = 2
+};
+
 class Decimal {
     static struct _Static
     {
@@ -236,20 +247,6 @@ class Decimal {
         // Восстанавливаем эталонные числитель и знаменатель.
         mNominator = mNominator.is_negative() ? -fraction : fraction;
         mChangedDenominator = global.mDenominator;
-        // Автоматически компенсируем потерю до 32 единиц младшего разряда
-        if (global.INTERNAL_WIDTH > 0) {
-            I128 diff = mChangedDenominator - fraction;
-            if (diff > I128{0} && diff <= I128{32}) {
-                fraction = I128{0};
-                r += the_sign != 0 ? -I128{1} : I128{1};
-                mNominator = I128{0};
-                mInteger = r;
-                if (r.is_overflow()) {
-                    mStringRepresentation = "inf";
-                    return;
-                }
-            }
-        }
         //
         const int separator_length = global.INTERNAL_WIDTH < 1 ? 0 : 1;
         const auto& r_len = u128::utils::num_of_digits(r.unsigned_part());
@@ -300,54 +297,45 @@ class Decimal {
      */
     void TransformToDecimal()
     {
-        if (mStringRepresentation.RealSize() < 1) {
-            mInteger = I128{0};
-            mNominator = I128{0};
-            mChangedDenominator = I128{0};
-            return;
+        mInteger = I128{0};
+        mNominator = I128{0};
+        mChangedDenominator = I128{0};
+
+        const std::string_view input = mStringRepresentation.GetStringView();
+        if (input.empty()) {
+            return; // NaN
         }
-        if (mStringRepresentation.GetStringView().starts_with("inf")) {
+        if (input == "inf") {
             mInteger = -I128{1};
             mNominator = -I128{1};
             return;
         }
 
-        mNominator = I128{0};
-        mChangedDenominator = global.mDenominator;
+        size_t index = 0;
+        bool negative = false;
+        if (input[index] == chars::minus_sign) {
+            negative = true;
+            ++index;
+        } else if (input[index] == '+') {
+            ++index;
+        }
 
-        const int the_sign = (mStringRepresentation[0] == chars::minus_sign) ? 1 : 0;
-        int current_index = the_sign != 0 ? 1 : 0;
-
+        const U128 max_value = U128::max();
+        const U128 ten{10};
         U128 accum_integer{0};
-        char digit = mStringRepresentation[current_index];
-        accum_integer = static_cast<uint64_t>(undigits(digit));
-        current_index++;
-        digit = mStringRepresentation[current_index];
-
+        size_t integer_digits = 0;
         bool is_overflow = false;
-        while ((digit != chars::separator && digit != chars::alternative_separator)
-               && digit != chars::null) {
-            // Быстрое умножение на 10: x * 10 = (x << 3) + (x << 1)
-            U128 next_val = (accum_integer << 3) + (accum_integer << 1);
 
-            // Контроль переполнения при умножении
-            if (next_val < accum_integer) {
+        while (index < input.size() && input[index] >= '0' && input[index] <= '9') {
+            const U128 digit{static_cast<uint64_t>(input[index] - '0')};
+            // Проверка до умножения: accum * 10 + digit не должно выйти за 2^128 - 1.
+            if (accum_integer > (max_value - digit) / ten) {
                 is_overflow = true;
                 break;
             }
-
-            U128 prev_val = next_val;
-            next_val += static_cast<uint64_t>(undigits(digit));
-
-            // Контроль переполнения при сложении цифры
-            if (next_val < prev_val) {
-                is_overflow = true;
-                break;
-            }
-
-            accum_integer = next_val;
-            current_index++;
-            digit = mStringRepresentation[current_index];
+            accum_integer = accum_integer * ten + digit;
+            ++index;
+            ++integer_digits;
         }
 
         if (is_overflow) {
@@ -357,50 +345,52 @@ class Decimal {
             return;
         }
 
-        // Собираем целую часть через честный конструктор знакового I128
-        mInteger = I128{accum_integer, false};
-        mInteger = the_sign != 0 ? -mInteger : mInteger;
+        bool has_separator = false;
+        if (index < input.size() &&
+            (input[index] == chars::separator || input[index] == chars::alternative_separator)) {
+            has_separator = true;
+            ++index;
+        }
 
-        if (digit == chars::null) {
+        // Без целой части допустима только дробь вида ",5" или ".5".
+        if (integer_digits == 0 &&
+            !(has_separator && index < input.size() && input[index] >= '0' && input[index] <= '9')) {
+            return; // NaN
+        }
+
+        U128 accum_nominator{0};
+        int fraction_digits = 0;
+        while (index < input.size() && input[index] >= '0' && input[index] <= '9') {
+            if (fraction_digits < global.INTERNAL_WIDTH) {
+                accum_nominator = accum_nominator * ten
+                                  + U128{static_cast<uint64_t>(input[index] - '0')};
+                ++fraction_digits;
+            }
+            ++index;
+        }
+
+        // Любые символы кроме цифр (включая второй разделитель) делают ввод не числом.
+        if (index != input.size()) {
+            mInteger = I128{0};
+            mNominator = I128{0};
+            mChangedDenominator = I128{0};
             return;
         }
 
-        // --- Накопление числителя дробной части на чистом U128 ---
-        U128 accum_nominator{0};
-        current_index++; // Пропускаем разделитель (запятую или точку)
-        digit = mStringRepresentation[current_index];
-
-        accum_nominator = static_cast<uint64_t>(undigits(digit));
-        current_index++;
-        digit = mStringRepresentation[current_index];
-
-        const int length = mStringRepresentation.RealSize();
-        int idx_width = 1;
-
-        while (current_index < length) {
-            if (idx_width >= global.INTERNAL_WIDTH)
-                break;
-
-            accum_nominator = (accum_nominator << 3) + (accum_nominator << 1)
-                              + static_cast<uint64_t>(undigits(digit));
-
-            current_index++;
-            digit = mStringRepresentation[current_index];
-            idx_width++;
+        while (fraction_digits < global.INTERNAL_WIDTH) {
+            accum_nominator = accum_nominator * ten;
+            ++fraction_digits;
         }
 
-        // Быстрое дополнение нулями (например, 4,5 => 4,500)
-        while (idx_width < global.INTERNAL_WIDTH) {
-            accum_nominator = (accum_nominator << 3) + (accum_nominator << 1);
-            idx_width++;
+        mInteger = I128{accum_integer, false};
+        if (negative) {
+            mInteger = -mInteger;
         }
-
         mNominator = I128{accum_nominator, false};
-
-        // Если целая часть ноль, а число отрицательное (например, -0,5) — знак уходит в числитель дробной части
-        if (mInteger.is_zero() && the_sign != 0) {
+        if (negative && mInteger.is_zero()) {
             mNominator = -mNominator;
         }
+        mChangedDenominator = global.mDenominator;
     }
 
 public:
@@ -426,78 +416,108 @@ public:
 
     /**
      * @brief Получить строковое представление с заданным числом знаков после запятой.
+     * @param display_width Количество знаков после запятой (от 0 до 18).
+     * @param mode Режим округления отбрасываемой части.
      */
-    std::string ToFormattedString(int display_width) const {
+    std::string ToFormattedString(int display_width,
+                                  RoundingMode mode = RoundingMode::HALF_UP) const {
         std::string_view full = mStringRepresentation.GetStringView();
         if (full == "inf" || full.empty() || full == "nan") return std::string(full);
 
-        auto sep_pos = full.find_first_of(".,");
-        if (sep_pos == std::string_view::npos) return std::string(full);
-
-        if (display_width <= 0) {
-            // Округление до целого
-            std::string res(full.substr(0, sep_pos));
-            if (sep_pos + 1 < full.size() && full[sep_pos + 1] >= '5') {
-                // Инкремент целой части
-                // (можно добавить +1 к res)
-            }
-            return res;
+        const bool negative = full.front() == chars::minus_sign;
+        if (negative) {
+            full.remove_prefix(1);
         }
 
-        size_t target_len = sep_pos + 1 + static_cast<size_t>(display_width);
+        const auto sep_pos = full.find_first_of(".,");
+        if (sep_pos == std::string_view::npos) return std::string(mStringRepresentation.GetStringView());
 
-        // Если символов меньше, чем display_width, дополняем нулями
-        if (target_len > full.size()) {
-            std::string res(full);
-            res.append(target_len - full.size(), '0');
-            return res;
+        const int width = display_width > 0 ? display_width : 0;
+        std::string integer_part(full.substr(0, sep_pos));
+        const std::string_view source_fraction = full.substr(sep_pos + 1);
+        if (integer_part.empty()) {
+            integer_part = "0";
         }
 
-        // Проверяем, нужно ли округлять вверх по следующему знаку
+        std::string fraction_part;
+        bool has_tail = false;
+        std::string_view tail;
         bool need_round_up = false;
-        if (target_len < full.size()) {
-            char next_digit = full[target_len];
-            if (next_digit >= '5') {
-                need_round_up = true;
+
+        if (width > 0) {
+            const size_t width_size = static_cast<size_t>(width);
+            if (source_fraction.size() <= width_size) {
+                fraction_part.assign(source_fraction);
+                fraction_part.append(width_size - source_fraction.size(), '0');
+            } else {
+                fraction_part.assign(source_fraction.substr(0, width_size));
+                tail = source_fraction.substr(width_size);
+                has_tail = true;
+            }
+        } else if (!source_fraction.empty()) {
+            tail = source_fraction;
+            has_tail = true;
+        }
+
+        if (has_tail) {
+            switch (mode) {
+            case RoundingMode::TRUNCATE:
+                need_round_up = false;
+                break;
+            case RoundingMode::UP:
+                need_round_up =
+                    tail.find_first_not_of('0') != std::string_view::npos;
+                break;
+            case RoundingMode::HALF_UP:
+            default:
+                need_round_up = !tail.empty() && tail.front() >= '5';
+                break;
             }
         }
 
-        std::string res = std::string(full.substr(0, target_len));
-
-        // Каскадное прибавление единицы при округлении вверх
         if (need_round_up) {
-            int idx = static_cast<int>(res.size()) - 1;
+            std::string digits = integer_part + fraction_part;
+            int idx = static_cast<int>(digits.size()) - 1;
             bool carry = true;
-
             while (idx >= 0 && carry) {
-                if (res[idx] == ',' || res[idx] == '.') {
-                    idx--;
-                    continue;
-                }
-                if (res[idx] == '-') {
-                    break;
-                }
-
-                if (res[idx] == '9') {
-                    res[idx] = '0';
-                    carry = true;
-                    idx--;
+                if (digits[idx] == '9') {
+                    digits[idx] = '0';
+                    --idx;
                 } else {
-                    res[idx]++;
+                    ++digits[idx];
                     carry = false;
                 }
             }
-
-            // Если перенос вышел за старший разряд (например, 9,999 -> 10,000)
             if (carry) {
-                if (res[0] == '-') {
-                    res.insert(1, "1");
-                } else {
-                    res.insert(0, "1");
-                }
+                digits.insert(digits.begin(), '1');
+            }
+
+            const size_t width_size = static_cast<size_t>(width);
+            if (width_size == 0) {
+                integer_part = digits;
+                fraction_part.clear();
+            } else {
+                integer_part = digits.substr(0, digits.size() - width_size);
+                fraction_part = digits.substr(digits.size() - width_size);
             }
         }
 
+        // Не показываем знак у нуля, полученного после округления (например, -0,4 -> 0).
+        const bool integer_is_zero = integer_part.find_first_not_of('0') == std::string::npos;
+        const bool fraction_is_zero =
+            fraction_part.find_first_not_of('0') == std::string::npos;
+        const bool is_zero = integer_is_zero && (width == 0 || fraction_is_zero);
+
+        std::string res;
+        res.reserve(integer_part.size() + fraction_part.size() + 2);
+        if (negative && !is_zero) {
+            res.push_back(chars::minus_sign);
+        }
+        res += integer_part;
+        if (width > 0) {
+            res.push_back(chars::separator);
+            res += fraction_part;
+        }
         return res;
     }
 
@@ -647,7 +667,19 @@ public:
      * @return
      */
     bool operator==(const Decimal& other) const {
-        return mInteger == other.mInteger && mNominator == other.mNominator;
+        const bool lhs_overflow = IsOverflowed();
+        const bool rhs_overflow = other.IsOverflowed();
+        if (lhs_overflow || rhs_overflow) {
+            return lhs_overflow && rhs_overflow;
+        }
+        const bool lhs_nan = IsNotANumber();
+        const bool rhs_nan = other.IsNotANumber();
+        if (lhs_nan || rhs_nan) {
+            return lhs_nan && rhs_nan;
+        }
+        return mInteger == other.mInteger &&
+               mNominator == other.mNominator &&
+               mChangedDenominator == other.mChangedDenominator;
     }
 
     /**
@@ -987,20 +1019,28 @@ public:
      */
     Decimal operator/(const Decimal& other) const {
         Decimal result;
-        if (other.IsZero() && !this->IsZero()) {
-            result.SetInfinity();
-            return result;
-        }
-        if (other.IsZero() && this->IsZero()) {
+        if (IsNotANumber() || other.IsNotANumber()) {
             result.SetNotANumber();
             return result;
         }
-        if (other.IsOverflowed() || this->IsOverflowed()) {
-            result.SetInfinity();
+        if (other.IsZero()) {
+            if (this->IsZero()) {
+                result.SetNotANumber();
+            } else {
+                result.SetInfinity();
+            }
             return result;
         }
-        if (other.IsNotANumber() || this->IsNotANumber()) {
-            result.SetNotANumber();
+        if (other.IsOverflowed()) {
+            if (this->IsOverflowed()) {
+                result.SetNotANumber();
+            } else {
+                result.SetZero();
+            }
+            return result;
+        }
+        if (this->IsOverflowed()) {
+            result.SetInfinity();
             return result;
         }
         const bool neg1 = IsNegative();
@@ -1327,8 +1367,10 @@ inline Decimal Sqrt(Decimal x) {
 inline Decimal ln_inner(Decimal x) {
     if (x.IsNotANumber() || x.IsOverflowed()) return x;
     if (x.IsZero()) {
-        Decimal inf; inf.SetInfinity();
-        return inf;
+        // ln(0) не определён: возвращаем NaN, чтобы UI показал «Не число»,
+        // а не «Переполнение».
+        Decimal nan; nan.SetNotANumber();
+        return nan;
     }
 
     // Логарифм отрицательного числа не определен (NaN)
@@ -1407,25 +1449,40 @@ inline Decimal exp_inner(Decimal x)
 {
     if (x.IsNotANumber() || x.IsOverflowed()) return x;
 
+    Decimal zero; zero.SetDecimal(0, 0);
+    Decimal one; one.SetDecimal(1, 0);
+
     if (x.IsZero()) {
-        Decimal one; one.SetDecimal(1, 0);
         return one;
     }
 
-    Decimal one; one.SetDecimal(1, 0);
     Decimal LN2; LN2.SetStringRepresentation("0.693147180559945309");
 
     // 1. Обработка отрицательных чисел: exp(-x) = 1 / exp(x)
     if (x.IsNegative()) {
-        x = x.Abs();
-        return one / exp_inner(x);
+        const Decimal positive = exp_inner(-x);
+        if (positive.IsNotANumber()) return positive;
+        if (positive.IsOverflowed()) return zero; // exp(-большое) стремится к нулю
+        return one / positive;
+    }
+
+    // exp(x) при x >= 89 заведомо больше максимального 128-битного целого.
+    Decimal overflow_boundary; overflow_boundary.SetDecimal(89, 0);
+    if (!(x < overflow_boundary)) {
+        Decimal inf; inf.SetInfinity();
+        return inf;
     }
 
     // 2. Выделяем целую часть k = floor(x / ln2)
     // Разделим x на ln2, чтобы понять, сколько степеней двойки нужно вынести
     Decimal k_dec = x / LN2;
-    // Truncate / Floor
+    // Truncate / Floor (для положительного x это floor)
     k_dec.SetDecimal(k_dec.IntegerPart(), 0);
+
+    if (k_dec.IntegerPart() >= I128{128}) {
+        Decimal inf; inf.SetInfinity();
+        return inf;
+    }
 
     // Остаток r = x - k * ln2
     Decimal r = x - (k_dec * LN2);
@@ -1443,8 +1500,8 @@ inline Decimal exp_inner(Decimal x)
     }
 
     // 4. Сборка результата: sum * 2^k
-    // Переводим k_dec обратно в int для цикла умножения на 2
-    int k = k_dec.IntegerPart().unsigned_part().low();
+    // После проверки k_dec < 128 значение гарантированно помещается в int.
+    const int k = static_cast<int>(k_dec.IntegerPart().unsigned_part().low());
     Decimal two; two.SetDecimal(2, 0);
 
     for (int i = 0; i < k; i++) {
@@ -1461,60 +1518,86 @@ inline Decimal Exp(Decimal x) {
 
 inline Decimal pow_inner(Decimal x, Decimal y)
 {
-    if (x.IsNotANumber() || x.IsOverflowed()) return x;
-    if (y.IsZero() && !x.IsZero()) {
-        Decimal one; one.SetDecimal(1, 0);
-        return one;
-    }
-    if (!y.IsZero() && x.IsZero()) {
-        Decimal zero; zero.SetDecimal(0, 0);
-        return zero;
-    }
-    if (y.IsZero() && x.IsZero()) {
+    Decimal one; one.SetDecimal(1, 0);
+    Decimal zero; zero.SetDecimal(0, 0);
+
+    if (x.IsNotANumber() || y.IsNotANumber()) {
         Decimal nan; nan.SetNotANumber();
         return nan;
     }
-    // Проверяем, является ли степень целой или полуцелой (N.0 или N.5)
+    if (x.IsOverflowed() || y.IsOverflowed()) {
+        Decimal inf; inf.SetInfinity();
+        return inf;
+    }
+
+    // x^0 = 1, включая 0^0.
+    if (y.IsZero()) {
+        return one;
+    }
+    if (x.IsZero()) {
+        if (y.IsNegative()) {
+            Decimal inf; inf.SetInfinity();
+            return inf; // 0^(-n) = +бесконечность
+        }
+        return zero;
+    }
+
+    // Быстрое возведение в неотрицательную целую степень (двоичное возведение в квадрат).
+    auto power_uint = [&](bignum::u128::U128 exponent) -> Decimal {
+        Decimal base = x;
+        Decimal result = one;
+        while (exponent != 0) {
+            if ((exponent & 1) != 0) {
+                result = result * base;
+                if (result.IsOverflowed()) return result;
+            }
+            exponent >>= 1;
+            if (exponent != 0) {
+                base = base * base;
+                if (base.IsOverflowed()) return base;
+            }
+        }
+        return result;
+    };
+
+    // Целая степень.
+    if (y.IsInteger()) {
+        const auto exponent = y.Abs().IntegerPart().unsigned_part();
+        Decimal result = power_uint(exponent);
+        if (y.IsNegative()) {
+            if (result.IsOverflowed()) return zero;
+            return one / result;
+        }
+        return result;
+    }
+
+    // Полуцелая степень (N.5): x^N * sqrt(x).
     Decimal two_dec; two_dec.SetDecimal(2, 0);
     Decimal double_y = y * two_dec;
-
-    if (double_y.IsInteger()) {
-        Decimal one; one.SetDecimal(1, 0);
-
-        // Выделяем целую часть степени (для 12.5 это 12)
+    if (!double_y.IsOverflowed() && double_y.IsInteger()) {
         Decimal floor_y;
         floor_y.SetDecimal(y.IntegerPart(), 0);
 
-        // 1. Считаем целую степень: x^12 через быстрое или последовательное умножение
-        Decimal result_int = one;
-        Decimal temp_y = floor_y.Abs();
-        while (!temp_y.IsZero()) {
-            result_int = result_int * x;
-            if (result_int.IsOverflowed()) break;
-            temp_y = temp_y - one;
-        }
+        const auto exponent = floor_y.Abs().IntegerPart().unsigned_part();
+        Decimal result_int = power_uint(exponent);
         if (!y.IsNegative() && result_int.IsOverflowed()) return result_int;
-        if (y.IsNegative() && result_int.IsOverflowed()) {
-            Decimal zero; zero.SetDecimal(0, 0);
-            return zero;
-        }
-        // 2. Если есть половинка (.5), умножаем на честный Sqrt(x)
-        if (!(y - floor_y).IsZero()) {
-            result_int = result_int * Sqrt(x);
-        }
+        if (y.IsNegative() && result_int.IsOverflowed()) return zero;
 
-        // 3. Обрабатываем отрицательную степень
+        Decimal root = Sqrt(x);
+        if (root.IsNotANumber()) return root;
+        result_int = result_int * root;
+
+        if (!y.IsNegative() && result_int.IsOverflowed()) return result_int;
         if (y.IsNegative()) {
+            if (result_int.IsOverflowed() || result_int.IsZero()) return zero;
             return one / result_int;
         }
-
         return result_int;
     }
-    else {
-        Decimal result = y;
-        result = result * Ln(x);
-        return Exp(result);
-    }
+
+    // Произвольная вещественная степень: x^y = exp(y * ln(x)).
+    Decimal result = y * Ln(x);
+    return Exp(result);
 }
 
 inline Decimal Pow(Decimal x, Decimal y)

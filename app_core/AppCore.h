@@ -72,6 +72,7 @@ class AppCore : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(int userDisplayWidth READ userDisplayWidth NOTIFY changeDecimalWidth)
+    Q_PROPERTY(int roundingMode READ roundingMode NOTIFY roundingModeChanged)
     Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
     Q_PROPERTY(bool memoryUsed READ memoryUsed NOTIFY memoryChanged)
     Q_PROPERTY(QString memoryText READ memoryText NOTIFY memoryChanged)
@@ -87,10 +88,19 @@ public:
     // Дефолтная точность задана в одном месте — здесь:
     static constexpr int DEFAULT_DISPLAY_WIDTH = 3;
 
+    // Режим округления по умолчанию — математический 5/4.
+    static constexpr int DEFAULT_ROUNDING_MODE =
+        static_cast<int>(dec_n::RoundingMode::HALF_UP);
+
     // Максимальное количество строк истории, хранимых в памяти.
     static constexpr int MAX_HISTORY_SIZE = 500;
 
     int userDisplayWidth() const { return m_userDisplayWidth; }
+
+    /**
+     * @brief Текущий режим округления отображения (dec_n::RoundingMode).
+     */
+    int roundingMode() const { return m_roundingMode; }
 
     /**
      * @brief История операций для отображения в QML.
@@ -173,6 +183,11 @@ signals:
      */
     void memoryChanged();
 
+    /**
+     * @brief Изменился режим округления отображения.
+     */
+    void roundingModeChanged();
+
 public slots:
 
     /**
@@ -186,19 +201,27 @@ public slots:
     /**
      * @brief Обработать пришедший из контроллера результат и положить в очередь.
      */
-    void handle_results(int, int, QVector< dec_n::Decimal >);
+    void handle_results(int, int, QVector< dec_n::Decimal >, int generation);
 
     /**
      * @brief Обработать находящийся в очереди результат: отдать в GUI.
      * @param id Идентификатор запроса/ответа в очереди.
+     * @param generation Поколение запроса (устаревшие результаты отбрасываются).
      */
-    void handle_results_queue(int, int, QVector< dec_n::Decimal >, int id);
+    void handle_results_queue(int, int, QVector< dec_n::Decimal >, int id, int generation);
 
     /**
      * @brief Запрос на изменение количества знаков после запятой у чисел Decimal.
      * @param width Количество знаков после запятой.
      */
     void change_decimal_width(int width, bool quiet = false);
+
+    /**
+     * @brief Установить режим округления отображения.
+     * @param mode dec_n::RoundingMode (0 — отбрасывание, 1 — 5/4, 2 — вверх).
+     * @param input_value Текущий текст поля ввода (чтобы не затереть правку).
+     */
+    Q_INVOKABLE void setRoundingMode(int mode, const QString &input_value);
 
     /**
      * @brief Очистить историю операций.
@@ -286,6 +309,22 @@ protected:
      * @brief Текущий индекс ответа (результата).
      */
     int mResultIdx = 0;
+
+    /**
+     * @brief Поколение запросов; увеличивается при сбросе/отмене,
+     * чтобы отбросить результаты уже неактуальных вычислений.
+     */
+    int mGeneration = 0;
+
+    /**
+     * @brief Текущий режим округления отображения.
+     */
+    int m_roundingMode = DEFAULT_ROUNDING_MODE;
+
+    /**
+     * @brief Преобразовать число в строку с учётом точности и режима округления.
+     */
+    QString formatDecimal(const dec_n::Decimal &value) const;
 
     /**
      * @brief Сброс калькулятора.

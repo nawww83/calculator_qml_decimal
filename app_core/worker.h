@@ -27,8 +27,9 @@ public slots:
      * @param operation Код операции.
      * @param operands Операнды.
      */
-    void do_work(int operation, QVector<dec_n::Decimal> operands) {
-        int error_code;
+    void do_work(int operation, QVector<dec_n::Decimal> operands, int generation) {
+        int error_code = calculus::NO_ERRORS;
+        u128::Globals::BeginCalculation(static_cast<uint64_t>(generation));
         if (operation == calculus::FACTOR) {
             auto f = calculus::factor(operands[0].IntegerPart().unsigned_part(), error_code);
             mValue.clear();
@@ -52,13 +53,14 @@ public slots:
             // Операнды копируются.
             mValue[0] = doIt(operation, operands[0], operands[1], error_code);
         }
-        emit results_ready(error_code, operation, mValue);
+        u128::Globals::EndCalculation();
+        emit results_ready(error_code, operation, mValue, generation);
     }
 
 signals:
     /**
      * @brief Уведомляет контроллер о готовности результата.
      */
-    void results_ready(int, int, QVector<dec_n::Decimal>);
+    void results_ready(int, int, QVector<dec_n::Decimal>, int);
 };
 

@@ -76,6 +76,7 @@ Window {
 
     // Привязываемся напрямую к свойству C++
     property int userWidth: AppCore.userDisplayWidth
+    readonly property int roundingMode: AppCore.roundingMode
 
     // Крупные цифры автоматически уменьшаются, чтобы длинное число
     // целиком помещалось на ЖК-экране.
@@ -215,27 +216,72 @@ Window {
     }
 
     function appendDecimalSeparator() {
+        insertDecimalCommaAtCursor()
+    }
+
+    function insertDecimalCommaAtCursor() {
         var text = input.text
         if (text.indexOf(",") >= 0 || text.indexOf(".") >= 0)
-            return
+            return false
 
-        var pos = (input.activeFocus && input.cursorPosition >= 0)
-                ? input.cursorPosition : text.length
-
-        // Разделитель без целой части: подставляем ведущий ноль.
-        if (text === "") {
-            text = "0"
-            pos = 1
-        } else if (text.charAt(pos - 1) === "-") {
-            text = text.substring(0, pos) + "0" + text.substring(pos)
-            pos += 1
+        var hasSelection = input.activeFocus && input.selectionStart !== input.selectionEnd
+        var start = (input.activeFocus && input.selectionStart >= 0)
+                ? input.selectionStart : text.length
+        var end = (hasSelection && input.selectionEnd >= 0)
+                ? input.selectionEnd : start
+        if (start > end) {
+            var tmp = start
+            start = end
+            end = tmp
         }
 
-        var candidate = text.substring(0, pos) + "," + text.substring(pos)
+        var before = text.substring(0, start)
+        var after = text.substring(end)
+
+        // Разделитель без целой части: подставляем ведущий ноль.
+        if (before === "") {
+            before = "0"
+        } else if (before === "-") {
+            before = "-0"
+        }
+
+        var candidate = before + "," + after
         if (!decimalRegEx.test(candidate))
+            return false
+
+        setInputText(candidate, before.length + 1)
+        return true
+    }
+
+    // Нормализует текст поля ввода (точка -> запятая, разделители тысяч),
+    // сохраняя позицию курсора и выделение при редактировании в середине.
+    function normalizeInputText() {
+        var raw = input.text
+        var normalized = raw
+        if (normalized.indexOf(",") < 0 && normalized.indexOf(".") >= 0)
+            normalized = normalized.replace(/\./g, ",")
+
+        var formatted = thousandSeparator(normalized)
+        if (formatted === raw)
             return
 
-        setInputText(candidate, pos + 1)
+        var caret = (input.activeFocus && input.cursorPosition >= 0)
+                ? input.cursorPosition : raw.length
+        var selStart = (input.activeFocus && input.selectionStart >= 0)
+                ? input.selectionStart : caret
+        var selEnd = (input.activeFocus && input.selectionEnd >= 0)
+                ? input.selectionEnd : caret
+
+        var caretSymbols = raw.substring(0, caret).replace(/\s/g, "").length
+        var selStartSymbols = raw.substring(0, selStart).replace(/\s/g, "").length
+        var selEndSymbols = raw.substring(0, selEnd).replace(/\s/g, "").length
+
+        root.inputIsSynced = true
+        input.text = formatted
+        input.cursorPosition = positionAfterSymbols(formatted, caretSymbols)
+        input.selectionStart = positionAfterSymbols(formatted, selStartSymbols)
+        input.selectionEnd = positionAfterSymbols(formatted, selEndSymbols)
+        root.inputIsSynced = false
     }
 
     function removeLastCharacter() {
@@ -275,6 +321,8 @@ Window {
     }
 
     function positionAfterSymbols(value, count) {
+        if (count <= 0)
+            return 0
         var seen = 0
         for (var i = 0; i < value.length; ++i) {
             if (!/\s/.test(value.charAt(i)))
@@ -725,6 +773,64 @@ Window {
                             color: "#5f7059"
                         }
 
+                        // Переключатель режимов округления как на бухгалтерском калькуляторе:
+                        // ↓ — отбрасывание, 5/4 — математическое, ↑ — вверх от нуля.
+                        Row {
+                            spacing: 2
+                            Layout.alignment: Qt.AlignVCenter
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "ROUND"
+                                font.family: root.monoFont
+                                font.pixelSize: 8
+                                color: "#5f7059"
+                            }
+
+                            Repeater {
+                                model: [
+                                    { mode: 0, label: "\u2193",
+                                      hint: qsTr("Округление с отбрасыванием (к нулю)") },
+                                    { mode: 1, label: "5/4",
+                                      hint: qsTr("Математическое округление (5/4)") },
+                                    { mode: 2, label: "\u2191",
+                                      hint: qsTr("Округление вверх (от нуля)") }
+                                ]
+
+                                delegate: Rectangle {
+                                    width: modelData.label.length > 1 ? 30 : 18
+                                    height: 14
+                                    radius: 2
+                                    color: root.roundingMode === modelData.mode
+                                           ? "#3d5539" : "transparent"
+                                    border.width: 1
+                                    border.color: "#7e8f76"
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        font.family: root.monoFont
+                                        font.pixelSize: modelData.label.length > 1 ? 8 : 9
+                                        font.bold: root.roundingMode === modelData.mode
+                                        color: root.roundingMode === modelData.mode
+                                               ? "#dcebd2" : "#5f7059"
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: modelData.hint
+                                        ToolTip.delay: 500
+                                        onClicked: {
+                                            AppCore.setRoundingMode(modelData.mode, input.text)
+                                            input.forceActiveFocus()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Item { Layout.fillWidth: true }
 
                         Text {
@@ -761,8 +867,6 @@ Window {
 
                         background: Item {}
 
-                        property bool ctrlPressed: false
-
                         // Пользователь начал править число: подсказка о разложении
                         // предыдущего числа больше не относится к содержимому экрана.
                         onTextChanged: {
@@ -773,8 +877,12 @@ Window {
                         }
 
                         Keys.onPressed: event => {
-                            if (event.key === Qt.Key_Control) {
-                                ctrlPressed = true
+                            // Физическая точка сразу превращается в запятую и
+                            // вставляется через ту же проверку, что и экранная клавиша.
+                            if (event.key === Qt.Key_Period || event.text === ".") {
+                                root.insertDecimalCommaAtCursor()
+                                event.accepted = true
+                                return
                             }
                             if (event.key === Qt.Key_Plus) {
                                 AppCore.process(Operations.OperationEnums.ADD, input.text);
@@ -810,34 +918,17 @@ Window {
                                 AppCore.process(Operations.OperationEnums.CLEAR_ALL, input.text);
                                 event.accepted = true;
                             }
-                            if (event.key === Qt.Key_S && ctrlPressed) {
-                                ctrlPressed = false
+                            if (event.key === Qt.Key_S &&
+                                (event.modifiers & Qt.ControlModifier) !== 0) {
                                 dialog.open()
                                 event.accepted = true;
                             }
                         }
                         Keys.onReleased: event => {
-                            var previous_pos = cursorPosition
-                            var previous_length = length
-                            // Сначала заменить '.' на ',' если есть.
-                            if (event.key === Qt.Key_Period) {
-                                if (input.text.indexOf(',') >= 0) {
-                                    event.accepted = false;
-                                }
-                                else {
-                                    input.text = input.text.replace(/\./g, ",");
-                                    event.accepted = true;
-                                }
-                            }
-                            if (event.key === Qt.Key_Control) {
-                                ctrlPressed = false
-                            }
-                            input.text = thousandSeparator(input.text)
-                            // Коррекция позиции курсора.
-                            if (cursorPosition === length && previous_pos !== previous_length) {
-                                var shift = previous_length - length
-                                cursorPosition = previous_pos - shift
-                            }
+                            // Не сбрасываем модификаторы в непереносимый флаг:
+                            // Ctrl+S открывает диалог и забирает фокус, а состояние
+                            // берём из самого события.
+                            root.normalizeInputText()
                         }
                     }
 

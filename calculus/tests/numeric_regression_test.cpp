@@ -139,6 +139,58 @@ static void test_decimal_arithmetic()
     CHECK(S(D("0,9") + D("0,6")) == "1,500000000000000000");
 }
 
+// 4. Точность и отображение Decimal.
+static void test_decimal_formatting_and_parsing()
+{
+    const Decimal exact = D("0,999999999999999999");
+    CHECK(S(exact) == "0,999999999999999999");
+
+    CHECK(D("1,9").ToFormattedString(0) == "2");
+    CHECK(D("-1,9").ToFormattedString(0) == "-2");
+    CHECK(D("-0,4").ToFormattedString(0) == "0");
+    CHECK(D("9,9").ToFormattedString(0) == "10");
+    CHECK(D("-0,0004").ToFormattedString(3) == "0,000");
+    CHECK(D("-0,0005").ToFormattedString(3) == "-0,001");
+
+    const std::string max_u128 = "340282366920938463463374607431768211455";
+    const Decimal max_value = D(max_u128);
+    CHECK(!max_value.IsOverflowed());
+    CHECK(S(max_value) == max_u128 + ",000000000000000000");
+    const Decimal overflowed = D("340282366920938463463374607431768211456");
+    CHECK(overflowed.IsOverflowed());
+    CHECK(S(overflowed) == "inf");
+
+    CHECK(D(",5") == D("0,5"));
+    CHECK(D("12abc34").IsNotANumber());
+    CHECK(D("12..34").IsNotANumber());
+    CHECK(D("1,2,3").IsNotANumber());
+    CHECK(D("1a").IsNotANumber());
+
+    const Decimal nan;
+    CHECK(nan.IsNotANumber());
+    CHECK(!(nan == D("0")));
+    CHECK(Ln(D("0")).IsNotANumber());
+    CHECK(!Ln(D("0")).IsOverflowed());
+}
+
+// 5. Exp / Pow: переполнение и краевые случаи.
+static void test_exp_pow_edges()
+{
+    CHECK(Pow(D("0"), D("0")) == D("1"));
+    CHECK(Pow(D("0"), D("-1")).IsOverflowed());
+    CHECK(Pow(D("2"), D("10")) == D("1024"));
+    CHECK(Pow(D("2"), D("-2")) == D("0,25"));
+    CHECK(Pow(D("1"), D("100000000000000000000")) == D("1"));
+    CHECK(Pow(D("2"), D("100000000000000000000")).IsOverflowed());
+
+    CHECK(Exp(D("0")) == D("1"));
+    CHECK(!Exp(D("1")).IsOverflowed());
+    CHECK(Exp(D("89")).IsOverflowed());
+    CHECK(Exp(D("100000000000000000000")).IsOverflowed());
+    const Decimal very_negative = Exp(D("-100000000000000000000"));
+    CHECK(very_negative.IsZero());
+}
+
 // 4. FixNines: схлопывание хвоста девяток с шумом переменной длины.
 static void test_fix_nines()
 {
@@ -161,13 +213,61 @@ static void test_fix_nines()
     CHECK(S(D("9800").FixNines()) == "9800,000000000000000000");
 }
 
+// 6. Переключатель режимов округления при отображении (↓ / 5/4 / ↑).
+static void test_rounding_modes()
+{
+    using dec_n::RoundingMode;
+
+    const Decimal pos = D("1,2345");
+    CHECK(pos.ToFormattedString(3, RoundingMode::TRUNCATE) == "1,234");
+    CHECK(pos.ToFormattedString(3, RoundingMode::HALF_UP) == "1,235");
+    CHECK(pos.ToFormattedString(3, RoundingMode::UP) == "1,235");
+
+    const Decimal pos_small = D("1,2341");
+    CHECK(pos_small.ToFormattedString(3, RoundingMode::TRUNCATE) == "1,234");
+    CHECK(pos_small.ToFormattedString(3, RoundingMode::HALF_UP) == "1,234");
+    CHECK(pos_small.ToFormattedString(3, RoundingMode::UP) == "1,235");
+
+    const Decimal neg = D("-1,2341");
+    CHECK(neg.ToFormattedString(3, RoundingMode::TRUNCATE) == "-1,234");
+    CHECK(neg.ToFormattedString(3, RoundingMode::HALF_UP) == "-1,234");
+    CHECK(neg.ToFormattedString(3, RoundingMode::UP) == "-1,235");
+
+    const Decimal exact = D("-1,2340");
+    CHECK(exact.ToFormattedString(3, RoundingMode::TRUNCATE) == "-1,234");
+    CHECK(exact.ToFormattedString(3, RoundingMode::HALF_UP) == "-1,234");
+    CHECK(exact.ToFormattedString(3, RoundingMode::UP) == "-1,234");
+
+    CHECK(D("1,2000").ToFormattedString(3, RoundingMode::UP) == "1,200");
+    CHECK(D("-0,0001").ToFormattedString(3, RoundingMode::TRUNCATE) == "0,000");
+    CHECK(D("-0,0001").ToFormattedString(3, RoundingMode::UP) == "-0,001");
+
+    CHECK(D("1,9").ToFormattedString(0, RoundingMode::TRUNCATE) == "1");
+    CHECK(D("1,9").ToFormattedString(0, RoundingMode::HALF_UP) == "2");
+    CHECK(D("1,9").ToFormattedString(0, RoundingMode::UP) == "2");
+    CHECK(D("1,1").ToFormattedString(0, RoundingMode::UP) == "2");
+    CHECK(D("-1,9").ToFormattedString(0, RoundingMode::TRUNCATE) == "-1");
+    CHECK(D("-1,9").ToFormattedString(0, RoundingMode::HALF_UP) == "-2");
+    CHECK(D("-1,9").ToFormattedString(0, RoundingMode::UP) == "-2");
+    CHECK(D("-0,1").ToFormattedString(0, RoundingMode::TRUNCATE) == "0");
+    CHECK(D("-0,1").ToFormattedString(0, RoundingMode::UP) == "-1");
+
+    Decimal nan; nan.SetNotANumber();
+    CHECK(nan.ToFormattedString(3, RoundingMode::UP).empty());
+    const Decimal overflowed = D("340282366920938463463374607431768211456");
+    CHECK(overflowed.ToFormattedString(0, RoundingMode::UP) == "inf");
+}
+
 int main()
 {
     test_i128_division_sign();
     test_i128_zero_comparison();
     test_decimal_ordering();
     test_decimal_arithmetic();
+    test_decimal_formatting_and_parsing();
+    test_exp_pow_edges();
     test_fix_nines();
+    test_rounding_modes();
 
     if (g_failures == 0) {
         std::cout << "All numeric regression tests passed.\n";

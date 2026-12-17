@@ -18,14 +18,35 @@ class Globals {
     * @brief Признак остановки расчетов. Для потенциально долгих операций.
     */
     std::atomic<bool> is_stop = false;
+    /**
+     * @brief Поколение запросов: при сбросе растёт, отменяя старые расчеты.
+     */
+    std::atomic<uint64_t> generation = 0;
     } global_u128;
+    static inline thread_local uint64_t t_generation = 0;
+    static inline thread_local bool t_in_calculation = false;
 public:
     explicit Globals() = default;
     static void SetStop(bool value) {
-        global_u128.is_stop.store(value);
+        global_u128.is_stop.store(value, std::memory_order_relaxed);
     }
     static bool LoadStop() {
-        return global_u128.is_stop.load(std::memory_order::relaxed);
+        if (global_u128.is_stop.load(std::memory_order_relaxed))
+            return true;
+        if (t_in_calculation &&
+            t_generation != global_u128.generation.load(std::memory_order_relaxed))
+            return true;
+        return false;
+    }
+    static void SetGeneration(uint64_t value) {
+        global_u128.generation.store(value, std::memory_order_relaxed);
+    }
+    static void BeginCalculation(uint64_t generation) {
+        t_generation = generation;
+        t_in_calculation = true;
+    }
+    static void EndCalculation() {
+        t_in_calculation = false;
     }
 };
 

@@ -41,8 +41,18 @@ int main(int argc, char *argv[])
     int saved_width = settings.value("DecimalWidth", AppCore::DEFAULT_DISPLAY_WIDTH).toInt(&ok);
     int initial_width = ok ? std::clamp(saved_width, 0, 18) : AppCore::DEFAULT_DISPLAY_WIDTH;
 
-    // Инициализируем AppCore пользовательской точностью
+    // Читаем сохранённый режим округления: 0 — отбрасывание, 1 — 5/4, 2 — вверх.
+    ok = false;
+    int saved_mode = settings.value("RoundingMode", AppCore::DEFAULT_ROUNDING_MODE).toInt(&ok);
+    int initial_mode = ok ? std::clamp(
+                                saved_mode,
+                                static_cast<int>(dec_n::RoundingMode::TRUNCATE),
+                                static_cast<int>(dec_n::RoundingMode::UP))
+                          : AppCore::DEFAULT_ROUNDING_MODE;
+
+    // Инициализируем AppCore пользовательской точностью и режимом округления
     appCore.change_decimal_width(initial_width, true);
+    appCore.setRoundingMode(initial_mode, QString());
 
     auto ctx = engine.rootContext();
     ctx->setContextProperty("AppCore", &appCore);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <QThread>
 #include <QSemaphore>
 #include <QVector>
@@ -47,13 +48,14 @@ public:
      * @brief Рабочая функция потока.
      */
     void run() override {
-        mFinish = false;
-        while (!mFinish) {
+        while (!mFinish.load(std::memory_order_relaxed)) {
             if (!mUsed->tryAcquire(1, REQUEST_TIME)) {
                 continue;
             }
             mIdx = (mIdx + 1) % tp::BUFFER_SIZE;
-            emit mController->operate(mRequest[mIdx].mOperation, mRequest[mIdx].mOperands);
+            emit mController->operate(mRequest[mIdx].mOperation,
+                                      mRequest[mIdx].mOperands,
+                                      mRequest[mIdx].mGeneration);
             mFree->release();
         }
     }
@@ -64,7 +66,7 @@ public slots:
      * @brief Останавливает работу потока.
      */
     void finish() {
-        mFinish = true;
+        mFinish.store(true, std::memory_order_relaxed);
     }
 
 signals:
@@ -83,7 +85,7 @@ protected:
     /**
      * @brief Флаг останова.
      */
-    bool mFinish;
+    std::atomic<bool> mFinish{false};
 };
 
 /**
@@ -110,14 +112,17 @@ public:
      */
     void run() override {
         QVector<dec_n::Decimal> res(1);
-        mFinish = false;
-        while (!mFinish) {
+        while (!mFinish.load(std::memory_order_relaxed)) {
             if (!mUsed->tryAcquire(1, RESULT_TIME)) {
                 continue;
             }
             mIdx = (mIdx + 1) % tp::BUFFER_SIZE;
             res = mResult[mIdx].mResult;
-            emit handleResults(mResult[mIdx].mErrorCode, mResult[mIdx].mOperation, res, mIdx);
+            emit handleResults(mResult[mIdx].mErrorCode,
+                               mResult[mIdx].mOperation,
+                               res,
+                               mIdx,
+                               mResult[mIdx].mGeneration);
             mFree->release();
         }
     }
@@ -128,11 +133,11 @@ public slots:
      * @brief Останавливает работу потока.
      */
     void finish() {
-        mFinish = true;
+        mFinish.store(true, std::memory_order_relaxed);
     }
 
 signals:
-    void handleResults(int, int, QVector<dec_n::Decimal>, int);
+    void handleResults(int, int, QVector<dec_n::Decimal>, int, int);
 
 protected:
 
@@ -147,7 +152,7 @@ protected:
     /**
      * @brief Флаг останова.
      */
-    bool mFinish;
+    std::atomic<bool> mFinish{false};
 };
 
 } // namespace ro

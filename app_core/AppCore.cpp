@@ -81,10 +81,17 @@ AppCore::AppCore(QObject *parent)
     Reset();
 }
 
+QString AppCore::formatDecimal(const dec_n::Decimal &value) const
+{
+    return QString::fromStdString(
+        value.ToFormattedString(m_userDisplayWidth,
+                                static_cast<dec_n::RoundingMode>(m_roundingMode)));
+}
+
 AppCore::~AppCore()
 {
-    // Сигнализируем контроллеру о немедленной остановке вычислений
-    emit m_controller.stop_calculation();
+    // Сигнализируем об остановке вычислений напрямую (без очереди в поток Stopper).
+    u128::Globals::SetStop(true);
 
     // Останавливаем наблюдателей
     if (m_reqObs) m_reqObs->finish();
@@ -99,6 +106,9 @@ AppCore::~AppCore()
 }
 
 void AppCore::Reset() {
+    ++mGeneration;
+    u128::Globals::SetGeneration(static_cast<uint64_t>(mGeneration));
+    u128::Globals::SetStop(true);
     mRegister[0] = dec_n::Decimal{};
     mRegister[1] = dec_n::Decimal{};
     mPreviousValue = dec_n::Decimal{};
@@ -106,10 +116,16 @@ void AppCore::Reset() {
     mDisplayValue = dec_n::Decimal{};
     mCurrentOperation = OperationEnums::CLEAR_ALL;
     mState = StateEnums::RESETTED;
+    // Сброс отменяет и текущую факторизацию: кнопка снова доступна.
+    emit setEnableFactorButton(true);
 }
 
 void AppCore::DoWork(dec_n::Decimal value, int operation)
 {
+    // Новый запрос не должен наследовать флаг остановки от предыдущей операции.
+    // Нажатие «Стоп» после этого места дойдет до расчета и не будет затёрто.
+    u128::Globals::SetStop(false);
+
     // 1. Предварительная настройка регистров (Логика состояний)
     // Рандом не зависит от текущих значений в регистрах
     if (operation != OperationEnums::RANDINT && operation != OperationEnums::RANDINT64) {
@@ -163,7 +179,7 @@ void AppCore::DoWork(dec_n::Decimal value, int operation)
     QVector<dec_n::Decimal> request_vector { mRegister[1], mRegister[0] };
 
     m_reqFree.acquire();
-    m_requests[mRequestIdx] = { operation, request_vector };
+    m_requests[mRequestIdx] = { operation, request_vector, mGeneration };
     m_reqUsed.release();
 }
 
@@ -171,7 +187,7 @@ void AppCore::process(int requested_operation, QString input_value)
 {
     // --- Вспомогательные лямбды ---
     auto getStr = [this](const dec_n::Decimal& v) {
-        return QString::fromStdString(v.ToFormattedString(m_userDisplayWidth));
+        return formatDecimal(v);
     };
 
     // Показать результат в поле ввода и запомнить показанный текст:
@@ -198,19 +214,39 @@ void AppCore::process(int requested_operation, QString input_value)
                         QString::fromUtf8("!!! [Ошибка]: ") + err_description(err));
     };
 
+    // Логирование немедленных (выполняемых в GUI-потоке) унарных операций.
+    // Индекс очереди mRequestIdx не трогаем: он синхронизирован с
+    // наблюдателем запросов и должен меняться только в DoWork.
+    auto addImmediateRequest = [this](int operation, const dec_n::Decimal& arg) {
+        constexpr int id = -1;
+        const auto sv = arg.ValueAsStringView();
+        addHistoryEntry(QString::fromUtf8("request"),
+                        QString::fromUtf8("--> [Запрос]: ") + description(operation),
+                        QString::fromUtf8("x: ") + QString::fromUtf8(sv.data(), static_cast<int>(sv.size())),
+                        id);
+        return id;
+    };
+    auto addImmediateResponse = [this](int id, const dec_n::Decimal& result) {
+        const QString text = formatDecimal(result);
+        addHistoryEntry(QString::fromUtf8("response"),
+                        QString::fromUtf8("<-- [Ответ]: ") + text,
+                        QString(), id);
+    };
+
     // --- Специальные операции (CLEAR / IO) ---
     if (requested_operation == OperationEnums::CLEAR_ALL) {
         emit clearTempResult();
         emit clearCurrentOperation();
         if (mCurrentOperation != OperationEnums::FACTOR) clearInput();
-        emit m_controller.stop_calculation();
-        Reset();
+        if (mCurrentOperation == OperationEnums::FACTOR) emit setEnableFactorButton(true);
+        Reset(); // также выставляет Globals::SetStop(true) и новое поколение
         return;
     }
 
     if (requested_operation > OperationEnums::SEPARATOR_IO) {
         if (requested_operation == OperationEnums::MAX_INT_VALUE) {
-            if (mState == StateEnums::RESETTED) emit clearTempResult();
+            // Любая старая строка результата/разложения больше не актуальна.
+            emit clearTempResult();
             auto value = bignum::u128::U128::max();
             mLastShownInput.clear();
             mDisplayValue = dec_n::Decimal{};
@@ -218,6 +254,7 @@ void AppCore::process(int requested_operation, QString input_value)
             return;
         }
         if (requested_operation == OperationEnums::RANDINT || requested_operation == OperationEnums::RANDINT64) {
+            emit clearTempResult();
             dec_n::Decimal dummy;
             DoWork(dummy, requested_operation);
             return;
@@ -296,7 +333,10 @@ void AppCore::process(int requested_operation, QString input_value)
     const bool is_immediate_state = (mState == StateEnums::EQUAL_TO_OP || mState == StateEnums::OP_LOOP);
 
     if (requested_operation == OperationEnums::NEGATION) {
+        const dec_n::Decimal old_val = val;
         val = -val;
+        const int id = addImmediateRequest(OperationEnums::NEGATION, old_val);
+        addImmediateResponse(id, val);
         showResult(val);
         return;
     }
@@ -309,6 +349,10 @@ void AppCore::process(int requested_operation, QString input_value)
                 updateUIWithError(Errors::ZERO_DIVISION);
                 return;
             }
+
+            const dec_n::Decimal immediate_operand = val;
+            const int immediate_id =
+                addImmediateRequest(requested_operation, immediate_operand);
 
             if (requested_operation == OperationEnums::LN) {
                 val = dec_n::Ln(val);
@@ -344,6 +388,7 @@ void AppCore::process(int requested_operation, QString input_value)
             }
             // Результат унарной операции становится текущим значением дисплея:
             // следующая операция должна видеть все 18 знаков.
+            addImmediateResponse(immediate_id, val);
             showResult(val);
             return;
         } else {
@@ -403,10 +448,13 @@ void AppCore::process(int requested_operation, QString input_value)
     DoWork(val, mCurrentOperation);
 }
 
-void AppCore::handle_results(int err, int operation, QVector<dec_n::Decimal> res)
+void AppCore::handle_results(int err, int operation, QVector<dec_n::Decimal> res, int generation)
 {
-    // 1. Обновляем регистр (Guard Clause для читаемости)
-    if (operation != OperationEnums::RANDINT && operation != OperationEnums::RANDINT64 && !res.isEmpty()) {
+    // 1. Обновляем регистр (Guard Clause для читаемости).
+    // Результат устаревшего поколения не должен затирать регистры нового расчета.
+    if (generation == mGeneration &&
+        operation != OperationEnums::RANDINT &&
+        operation != OperationEnums::RANDINT64 && !res.isEmpty()) {
         mRegister[1] = res.first();
     }
 
@@ -417,19 +465,28 @@ void AppCore::handle_results(int err, int operation, QVector<dec_n::Decimal> res
 
     // Используем std::move, если QVector больше не нужен в этой области видимости,
     // чтобы не копировать глубокие данные Decimal.
-    m_results[mResultIdx] = { err, operation, std::move(res) };
+    m_results[mResultIdx] = { err, operation, std::move(res), generation };
 
     m_resUsed.release();
 }
 
-void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decimal> res, int id)
+void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decimal> res, int id, int generation)
 {
+    // Результат устаревшего запроса (после сброса/отмены) не должен попадать в UI.
+    // Кнопку факторизации не трогаем: Reset уже включил её, а новый расчет
+    // мог её снова заблокировать.
+    if (generation != mGeneration) {
+        return;
+    }
+
     // 1. ОБРАБОТКА ОШИБОК
     if (err != Errors::NO_ERRORS) {
         addHistoryEntry(QString::fromUtf8("error"),
                         QString::fromUtf8("!!! [Ошибка]: ") + err_description(err),
                         QString(), id);
 
+        if (operation == OperationEnums::FACTOR)
+            emit setEnableFactorButton(true);
         emit clearInputField();
         emit clearCurrentOperation();
         emit showTempResult(err_description(err), false);
@@ -455,13 +512,20 @@ void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decima
         // множители разделяем знаком умножения.
         QStringList factors;
         factors.reserve(res.size() / 2);
+        bool incomplete = false;
         for (int i = 0; i + 1 < res.size(); i += 2) {
             const QString prime = QString::fromStdString(res[i].IntegerPart().toString());
             const QString power =
                 QString::fromStdString(res[i + 1].IntegerPart().unsigned_part().toString());
-            factors << (power == QLatin1String("1")
-                            ? prime
-                            : QString("%1^%2").arg(prime, power));
+            // Степень 0 — служебный маркер неразложенного остатка после остановки.
+            if (power == QLatin1String("0")) {
+                incomplete = true;
+                factors << QString("%1 (не разложено)").arg(prime);
+            } else {
+                factors << (power == QLatin1String("1")
+                                ? prime
+                                : QString("%1^%2").arg(prime, power));
+            }
         }
 
         // Ответ оформляется в том же стиле, что и ответы остальных операций.
@@ -469,7 +533,9 @@ void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decima
         // поясняем результат, иначе он выглядит как эхо запроса.
         QString answer = factors.isEmpty() ? QString::fromUtf8("—")
                                            : factors.join(QString::fromUtf8(" · "));
-        if (res.size() == 2) {
+        if (incomplete) {
+            answer += QString::fromUtf8(" — разложение остановлено");
+        } else if (res.size() == 2) {
             const auto only_factor = res[0].IntegerPart().unsigned_part();
             const auto only_power = res[1].IntegerPart().unsigned_part();
             if (only_factor <= 1)
@@ -492,7 +558,7 @@ void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decima
     }
     // 4. РАНДОМ И ОСТАЛЬНЫЕ ОПЕРАЦИИ
     else {
-        QString res_qs = QString::fromStdString(res[0].ToFormattedString(m_userDisplayWidth));
+        QString res_qs = formatDecimal(res[0]);
         static auto dot_comma_regex = QRegularExpression("[.,]");
         if (operation == OperationEnums::RANDINT || operation == OperationEnums::RANDINT64) {
             int pos = res_qs.indexOf(dot_comma_regex); // Это целочисленные операции.
@@ -501,6 +567,7 @@ void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decima
             }
             // Случайное число не обновляет mRegister[1], но mDisplayValue
             // хранит его точно, поэтому запоминаем показанный результат.
+            emit clearTempResult();
             mDisplayValue = res[0];
             mLastShownInput = res_qs;
             emit setInput(res_qs);
@@ -512,7 +579,7 @@ void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decima
                 emit setInput(res_qs);
                 emit clearTempResult();
             } else {
-                QString reg_qs = QString::fromStdString(mRegister[1].ToFormattedString(m_userDisplayWidth));
+                QString reg_qs = formatDecimal(mRegister[1]);
                 emit showTempResult(reg_qs, true);
             }
         }
@@ -535,9 +602,9 @@ void AppCore::change_decimal_width(int width, bool quiet)
     // Всегда уведомляем UI
     emit changeDecimalWidth(m_userDisplayWidth);
 
-    // Показ памяти зависит от текущей точности дисплея.
+    // Показ памяти зависит от текущей точности и режима округления.
     if (m_memoryUsed) {
-        m_memoryText = QString::fromStdString(mMemoryValue.ToFormattedString(m_userDisplayWidth));
+        m_memoryText = formatDecimal(mMemoryValue);
         emit memoryChanged();
     }
 
@@ -548,6 +615,40 @@ void AppCore::change_decimal_width(int width, bool quiet)
         emit clearInputField();
         QSettings settings("MyHome", "DecimalCalculator");
         settings.setValue("DecimalWidth", m_userDisplayWidth);
+    }
+}
+
+void AppCore::setRoundingMode(int mode, const QString &input_value)
+{
+    const int new_mode = std::clamp(mode,
+                                    static_cast<int>(dec_n::RoundingMode::TRUNCATE),
+                                    static_cast<int>(dec_n::RoundingMode::UP));
+    if (m_roundingMode == new_mode)
+        return;
+
+    m_roundingMode = new_mode;
+    emit roundingModeChanged();
+
+    QSettings settings("MyHome", "DecimalCalculator");
+    settings.setValue("RoundingMode", m_roundingMode);
+
+    // Пересчитываем показ памяти под новый режим.
+    if (m_memoryUsed) {
+        m_memoryText = formatDecimal(mMemoryValue);
+        emit memoryChanged();
+    }
+
+    // Если на дисплее показан нетронутый результат, сразу перерисовываем его
+    // с новым округлением. Введённое вручную число не трогаем.
+    if (!mLastShownInput.isEmpty() &&
+        input_value == mLastShownInput &&
+        !mDisplayValue.IsNotANumber() &&
+        !mDisplayValue.IsOverflowed()) {
+        const QString formatted = formatDecimal(mDisplayValue);
+        if (formatted != mLastShownInput) {
+            mLastShownInput = formatted;
+            emit setInput(formatted);
+        }
     }
 }
 
@@ -604,7 +705,7 @@ void AppCore::memoryStore(const QString &input_value)
 
     mMemoryValue = value;
     m_memoryUsed = true;
-    m_memoryText = QString::fromStdString(value.ToFormattedString(m_userDisplayWidth));
+    m_memoryText = formatDecimal(value);
     emit memoryChanged();
 }
 

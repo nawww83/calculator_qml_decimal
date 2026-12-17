@@ -386,8 +386,9 @@ static std::map<bignum::u128::U128, int> factor_hard(bignum::u128::U128 x)
         if (n <= 1)
             return;
         if (Globals::LoadStop()) {
-            // Фиксируем остаток как есть, чтобы произведение множителей не теряло n.
-            result[n] += 1;
+            // Остановленный остаток не является проверенным простым числом.
+            // Помечаем его степенью 0, чтобы UI не выдал «простое число».
+            result[n] = 0;
             return;
         }
         if (is_prime(n, 64)) {
@@ -436,9 +437,9 @@ static std::map<bignum::u128::U128, int> factor_hard(bignum::u128::U128 x)
             }
         }
 
-        // Пользователь нажал "Стоп": фиксируем остаток как есть и выходим.
+        // Пользователь нажал "Стоп": фиксируем остаток как неразложенный.
         if (Globals::LoadStop()) {
-            result[n] += 1;
+            result[n] = 0;
             return;
         }
 
@@ -463,8 +464,8 @@ static std::map<bignum::u128::U128, int> factor_hard(bignum::u128::U128 x)
             }
         }
 
-        // Разложить не удалось: фиксируем остаток как есть.
-        result[n] += 1;
+        // Разложить не удалось: фиксируем остаток как неразложенный.
+        result[n] = 0;
     };
 
     split(x);
@@ -474,9 +475,9 @@ static std::map<bignum::u128::U128, int> factor_hard(bignum::u128::U128 x)
 // Тест: 172694645192493905907229620525860152663.
 std::map<bignum::u128::U128, int> factor_parallel(bignum::u128::U128 x)
 {
-    // Сбрасываем флаг остановки от предыдущей операции до начала препроцессинга.
-    // Иначе «Стоп», нажатый во время factor_preprocess, будет затёрт ниже.
-    Globals::SetStop(false);
+    // Флаг остановки НЕ сбрасывается здесь: нажатие «Стоп» перед входом в
+    // функцию (например, пока запрос ждал в очереди) должно быть учтено.
+    // Сброс делается при постановке нового запроса в AppCore::DoWork.
 
     // Запускаем детерминированную предобработку в вызывающем потоке
     PreprocessResult prep = factor_preprocess(x);
@@ -489,7 +490,7 @@ std::map<bignum::u128::U128, int> factor_parallel(bignum::u128::U128 x)
 
     // Остановка во время препроцессинга: не запускаем тяжелый пайплайн.
     if (Globals::LoadStop()) {
-        prep.factors[prep.composite_remainder] += prep.global_power;
+        prep.factors[prep.composite_remainder] = 0;
         return prep.factors;
     }
 
@@ -498,9 +499,14 @@ std::map<bignum::u128::U128, int> factor_parallel(bignum::u128::U128 x)
     const std::map<bignum::u128::U128, int> hard = factor_hard(prep.composite_remainder);
 
     // Итоговое слияние: ко всем найденным факторам честно применяем
-    // исходную глобальную степень числа.
+    // исходную глобальную степень числа. Неразложенные остатки (power == 0)
+    // оставляем маркером incomplete, чтобы не превращать их в простые.
     for (const auto &[factor, power] : hard) {
-        prep.factors[factor] += (power * prep.global_power);
+        if (power == 0) {
+            prep.factors[factor] = 0;
+        } else {
+            prep.factors[factor] += (power * prep.global_power);
+        }
     }
 
     return prep.factors;

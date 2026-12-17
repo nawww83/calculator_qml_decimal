@@ -61,8 +61,15 @@ dec_n::Decimal doIt(int operation, dec_n::Decimal x, dec_n::Decimal y, int& erro
     }
     case calculus::NEG:
     {
-        result = dec_n::Decimal{} - x;
-        return result;
+        result = -x;
+        if (result.IsOverflowed()) {
+            error_code = calculus::NOT_FINITE;
+        } else if (result.IsNotANumber()) {
+            error_code = calculus::NOT_A_NUMBER;
+        } else {
+            return result;
+        }
+        break;
     }
     case calculus::SQRT:
     {
