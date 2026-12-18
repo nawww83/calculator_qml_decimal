@@ -1,6 +1,7 @@
 #pragma once
 
 #include <bit>
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <type_traits>
@@ -43,11 +44,25 @@ public:
 
     // --- Бинарная арифметика и битовые операции ---
     // Используем лаконичную форму для лучшей оптимизации NRVO
-    [[nodiscard]] constexpr ULOW operator<<(uint32_t s) const noexcept { return ULOW{mValue << s}; }
-    [[nodiscard]] constexpr ULOW operator>>(uint32_t s) const noexcept { return ULOW{mValue >> s}; }
+    [[nodiscard]] constexpr ULOW operator<<(uint32_t s) const noexcept
+    {
+        return ULOW{s >= WIDTH ? 0ull : (mValue << s)};
+    }
+    [[nodiscard]] constexpr ULOW operator>>(uint32_t s) const noexcept
+    {
+        return ULOW{s >= WIDTH ? 0ull : (mValue >> s)};
+    }
 
-    constexpr ULOW& operator<<=(uint32_t s) noexcept { mValue <<= s; return *this; }
-    constexpr ULOW& operator>>=(uint32_t s) noexcept { mValue >>= s; return *this; }
+    constexpr ULOW& operator<<=(uint32_t s) noexcept
+    {
+        mValue = s >= WIDTH ? 0ull : (mValue << s);
+        return *this;
+    }
+    constexpr ULOW& operator>>=(uint32_t s) noexcept
+    {
+        mValue = s >= WIDTH ? 0ull : (mValue >> s);
+        return *this;
+    }
 
     [[nodiscard]] constexpr ULOW operator&(const ULOW& rhs) const noexcept { return ULOW{mValue & rhs.mValue}; }
     [[nodiscard]] constexpr ULOW operator|(const ULOW& rhs) const noexcept { return ULOW{mValue | rhs.mValue}; }
@@ -74,10 +89,18 @@ public:
 
     // --- Деление и остаток ---
     [[nodiscard]] constexpr std::pair<ULOW, ULOW> operator/(const ULOW& rhs) const noexcept {
+        assert(rhs.mValue != 0);
+        if (rhs.mValue == 0)
+            return { ULOW{0}, ULOW{0} };
         return { ULOW{mValue / rhs.mValue}, ULOW{mValue % rhs.mValue} };
     }
 
     constexpr ULOW& operator/=(const ULOW& rhs) noexcept {
+        assert(rhs.mValue != 0);
+        if (rhs.mValue == 0) {
+            mValue = 0;
+            return *this;
+        }
         mValue /= rhs.mValue;
         return *this;
     }

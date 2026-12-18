@@ -19,13 +19,11 @@
 #include <bit>
 #include <cassert>
 #include <cstdint>
-#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -593,8 +591,7 @@ template <typename T>
 std::optional<T> ecm_parallel(const T &n,
                               unsigned max_curves,
                               uint32_t B1,
-                              uint32_t B2,
-                              std::function<void(const std::string &)> status_cb)
+                              uint32_t B2)
 {
     // Таблицы простых кэшируются: при переходе к следующей ступени плана
     // повторных аллокаций и просеивания не происходит.
@@ -613,9 +610,6 @@ std::optional<T> ecm_parallel(const T &n,
     std::mutex res_mutex;
     std::optional<T> result = std::nullopt;
 
-    // UI-колбэк может быть не потокобезопасным, поэтому вызываем его под мьютексом.
-    std::mutex status_mutex;
-
     std::vector<std::thread> workers;
     workers.reserve(num_threads);
 
@@ -629,14 +623,6 @@ std::optional<T> ecm_parallel(const T &n,
                 uint32_t c_idx = curve_counter.fetch_add(1, std::memory_order_relaxed);
                 if (c_idx >= max_curves)
                     break;
-
-                if (status_cb && c_idx % 4 == 0)
-                {
-                    std::lock_guard<std::mutex> status_lock(status_mutex);
-                    status_cb("ECM: Тестирование кривых (" + std::to_string(c_idx) +
-                              " / " + std::to_string(max_curves) + "), B1=" + std::to_string(B1) +
-                              ", B2=" + std::to_string(B2));
-                }
 
                 uint64_t seed = 0x9E3779B97F4A7C15ULL * (c_idx + 1) + t * 9973;
                 auto factor = ecm_one_curve(n, seed, B1, B2, primes, is_prime_table);
@@ -692,7 +678,7 @@ inline std::optional<U128> factorize_light(const U128 &n)
         return std::nullopt;
 
     const EcmStage &stage = ECM_PLAN[0];
-    auto f = ecm_parallel(n, stage.curves, stage.B1, stage.B2, nullptr);
+    auto f = ecm_parallel(n, stage.curves, stage.B1, stage.B2);
     if (f.has_value() && f.value() > 1 && f.value() < n)
         return f;
 
@@ -713,7 +699,7 @@ inline std::optional<U128> factorize(const U128 &n, size_t first_stage = 0)
             break;
 
         const EcmStage &stage = ECM_PLAN[i];
-        auto f = ecm_parallel(n, stage.curves, stage.B1, stage.B2, nullptr);
+        auto f = ecm_parallel(n, stage.curves, stage.B1, stage.B2);
         if (f.has_value() && f.value() > 1 && f.value() < n)
         {
             return f;

@@ -16,17 +16,16 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <cstdlib>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <mutex>
 #include <optional>
 #include <random>
-#include <string>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -71,17 +70,8 @@ struct BigHash
 
 inline uint32_t ctz32(uint32_t x)
 {
-#if defined(__GNUC__) || defined(__clang__)
-    return static_cast<uint32_t>(__builtin_ctz(x));
-#else
-    uint32_t c = 0;
-    while ((x & 1) == 0)
-    {
-        x >>= 1;
-        c++;
-    }
-    return c;
-#endif
+    // std::countr_zero(0) == 32, в отличие от __builtin_ctz(0) (UB).
+    return static_cast<uint32_t>(std::countr_zero(x));
 }
 
 inline uint32_t rem_u32_step(uint64_t val, uint32_t carry, uint32_t d)
@@ -358,24 +348,34 @@ inline uint32_t tonelli_shanks_u32(uint32_t n, uint32_t p)
 
 inline uint32_t mod_inv32(uint32_t a, uint32_t m)
 {
-    int64_t m0 = m, t, q;
-    int64_t x0 = 0, x1 = 1;
-    int64_t a0 = a % m;
-    if (m == 1)
+    if (m <= 1)
         return 0;
-    while (a0 > 1)
+
+    int64_t r = m;
+    int64_t new_r = a % m;
+    int64_t t = 0;
+    int64_t new_t = 1;
+
+    while (new_r != 0)
     {
-        q = a0 / m0;
-        t = m0;
-        m0 = a0 % m0;
-        a0 = t;
-        t = x0;
-        x0 = x1 - q * x0;
-        x1 = t;
+        const int64_t q = r / new_r;
+
+        const int64_t next_r = r - q * new_r;
+        r = new_r;
+        new_r = next_r;
+
+        const int64_t next_t = t - q * new_t;
+        t = new_t;
+        new_t = next_t;
     }
-    if (x1 < 0)
-        x1 += m;
-    return static_cast<uint32_t>(x1);
+
+    if (r != 1)
+        return 0;
+
+    t %= static_cast<int64_t>(m);
+    if (t < 0)
+        t += m;
+    return static_cast<uint32_t>(t);
 }
 
 // --- Структуры данных ---
@@ -458,7 +458,7 @@ class MPQSSolver
 public:
     explicit MPQSSolver(const T &n) : m_N(n) {}
 
-    std::optional<T> solve(std::function<void(const std::string &)> status_cb = nullptr)
+    std::optional<T> solve()
     {
         m_seen_u.clear();
         uint32_t bits = m_N.bit_width();
@@ -524,8 +524,6 @@ public:
         m_num_relations_needed = static_cast<int>(fb_size) + std::max<int>(128, fb_size / 64);
 
         // 1. Построение факторной базы
-        if (status_cb)
-            status_cb("SIQS: Построение факторной базы...");
         if (!build_factor_base(fb_size))
         {
             return std::nullopt;
@@ -537,8 +535,6 @@ public:
         m_done.store(false);
 
         // 2. Параллельное просеивание полиномов
-        if (status_cb)
-            status_cb("SIQS: Просеивание полиномов (SIQS Gray Code)...");
         // Только P-ядра: E-ядра на гибридных процессорах заметно медленнее.
         // Потоки дополнительно закрепляются за P-ядрами (см. pin_current_thread).
         unsigned num_threads = u128::cpu::worker_thread_count();
@@ -550,9 +546,9 @@ public:
 
         for (unsigned t = 0; t < num_threads; ++t)
         {
-            workers.emplace_back([this, &batch_seed, t, status_cb]() {
+            workers.emplace_back([this, &batch_seed, t]() {
                 u128::cpu::pin_current_thread(t);
-                sieve_worker(batch_seed, t, status_cb);
+                sieve_worker(batch_seed, t);
             });
         }
 
@@ -569,9 +565,7 @@ public:
         }
 
         // 3. Линейная алгебра над GF(2)
-        if (status_cb)
-            status_cb("SIQS: Решение СЛАУ (метод Гаусса над GF(2))...");
-        return solve_linear_algebra(status_cb);
+        return solve_linear_algebra();
     }
 
 private:
@@ -621,8 +615,7 @@ private:
     }
 
     void sieve_worker(std::atomic<uint32_t> &batch_seed,
-                      unsigned thread_id,
-                      std::function<void(const std::string &)> status_cb)
+                      unsigned thread_id)
     {
         std::vector<uint8_t> sieve(2 * m_M, 0);
         size_t fb_len = m_FB.size();
@@ -661,7 +654,7 @@ private:
 
         while (!m_done.load(std::memory_order_relaxed) && !u128::Globals::LoadStop())
         {
-            uint32_t b_id = batch_seed.fetch_add(1);
+            batch_seed.fetch_add(1);
 
             // 1. Корректный подбор числа простых k_primes для Carrier Polynomials
             size_t k_primes = 3;
@@ -1086,15 +1079,6 @@ private:
                                 rel.prime_pow = std::move(final_powers);
                                 rel.large_prime = 1;
                                 m_relations.push_back(std::move(rel));
-                                if (status_cb
-                                    && (m_relations.size() % 10 == 0
-                                        || m_relations.size()
-                                               >= static_cast<size_t>(m_num_relations_needed)))
-                                {
-                                    status_cb("SIQS: Сбор соотношений: "
-                                              + std::to_string(m_relations.size()) + " / "
-                                              + std::to_string(m_num_relations_needed));
-                                }
                                 if (static_cast<int>(m_relations.size()) >= m_num_relations_needed)
                                 {
                                     m_done.store(true, std::memory_order_relaxed);
@@ -1174,17 +1158,6 @@ private:
                                     }
                                     m_relations.push_back(std::move(combined));
                                     m_combined_count++;
-                                    if (status_cb
-                                        && (m_relations.size() % 10 == 0
-                                            || m_relations.size() >= static_cast<size_t>(
-                                                   m_num_relations_needed)))
-                                    {
-                                        status_cb("SIQS: Сбор соотношений: "
-                                                  + std::to_string(m_relations.size()) + " / "
-                                                  + std::to_string(m_num_relations_needed)
-                                                  + " (пар: " + std::to_string(m_combined_count)
-                                                  + ")");
-                                    }
                                     if (static_cast<int>(m_relations.size())
                                         >= m_num_relations_needed)
                                     {
@@ -1197,25 +1170,15 @@ private:
                     }
                 }
             }
-            if (b_id % 5 == 0 && thread_id == 0 && status_cb)
-            {
-                status_cb("SIQS: Пачек полиномов: " + std::to_string(b_id)
-                          + " | Соотношений: " + std::to_string(m_relations.size()) + " / "
-                          + std::to_string(m_num_relations_needed));
-            }
         }
     }
 
-    std::optional<T> solve_linear_algebra(
-        std::function<void(const std::string &)> status_cb = nullptr)
+    std::optional<T> solve_linear_algebra()
     {
         size_t num_primes = m_FB.size();
         size_t num_rels = m_relations.size();
         if (num_rels <= num_primes)
         {
-            if (status_cb)
-                status_cb("SIQS: Ошибка: недостаточно соотношений (" + std::to_string(num_rels)
-                          + " <= " + std::to_string(num_primes) + ")");
             return std::nullopt;
         }
 
@@ -1241,9 +1204,6 @@ private:
         }
 
         // 2. Очистка от синглтонов (Structured Elimination)
-        if (status_cb)
-            status_cb("SIQS: Фильтрация матрицы (удаление синглтонов)...");
-
         std::vector<SparseRow> filtered_rows = sparse_rows;
         filter_singletons(filtered_rows, total_cols);
 
@@ -1251,10 +1211,6 @@ private:
         bool use_filtered = (filtered_rows.size() > total_cols);
         std::vector<SparseRow> &active_rows = use_filtered ? filtered_rows : sparse_rows;
         size_t M = active_rows.size();
-
-        if (status_cb)
-            status_cb("SIQS: Размер матрицы для решения: " + std::to_string(M) + " x "
-                      + std::to_string(total_cols));
 
         // 3. Компактный Гаусс над GF(2)
         size_t words = (total_cols + 63) / 64;
@@ -1330,8 +1286,6 @@ private:
         }
 
         // 5. Поиск нулевых строк и извлечение множителей
-        int null_rows_count = 0;
-
         for (size_t r = 0; r < M; ++r)
         {
             bool all_zero = true;
@@ -1346,7 +1300,6 @@ private:
 
             if (all_zero)
             {
-                null_rows_count++;
                 T X = T(1);
                 T Y = T(1);
                 std::vector<uint64_t> combined_powers(num_primes, 0);
@@ -1423,25 +1376,15 @@ private:
                 T f1 = gcd_generic(diff, m_N);
                 if (f1 > T(1) && f1 < m_N)
                 {
-                    if (status_cb)
-                        status_cb("SIQS: Успех! Найден множитель: " + f1.toString());
                     return f1;
                 }
 
                 T f2 = gcd_generic(sum, m_N);
                 if (f2 > T(1) && f2 < m_N)
                 {
-                    if (status_cb)
-                        status_cb("SIQS: Успех! Найден множитель: " + f2.toString());
                     return f2;
                 }
             }
-        }
-
-        if (status_cb)
-        {
-            status_cb("SIQS: Найдено зависимостей: " + std::to_string(null_rows_count)
-                      + ", но все дали тривиальные делители.");
         }
 
         return std::nullopt;
@@ -1449,11 +1392,10 @@ private:
 };
 
 template <typename T>
-inline std::optional<T> quadratic_sieve(const T &n,
-                                        std::function<void(const std::string &)> status_cb = nullptr)
+inline std::optional<T> quadratic_sieve(const T &n)
 {
     MPQSSolver<T> solver(n);
-    return solver.solve(status_cb);
+    return solver.solve();
 }
 
 } // namespace u128::siqs

@@ -119,7 +119,7 @@ inline std::vector<unsigned> primes(unsigned n) {
 inline U128 int_power(u64 x, int y)
 {
     U128 result{1};
-    for (int i = 1; i <= y; ++i)
+    for (int i = 0; i < y; ++i)
         result = result * x;
     return result;
 }

@@ -70,45 +70,8 @@ U128 modular_inverse(U128 a, U128 m, bool &success)
         return 0;
     }
 
-#if defined(__SIZEOF_INT128__)
-    // --- 1. УЛЬТРАБЫСТРЫЙ ПУТЬ ДЛЯ GCC / LINUX (__int128) ---
-    unsigned __int128 g_a = (static_cast<unsigned __int128>(a.high()) << 64) | a.low();
-    unsigned __int128 g_m = (static_cast<unsigned __int128>(m.high()) << 64) | m.low();
-    unsigned __int128 m0 = g_m;
-
-    // Коэффициенты Безу (знаковые 128-битные типы компилятора)
-    __int128 y = 0;
-    __int128 x = 1;
-
-    while (g_a > 1) {
-        if (g_m == 0)
-            return U128{}; // Защита от деления на ноль
-
-        // GCC объединяет деление и взятие остатка в одну ассемблерную команду
-        unsigned __int128 q = g_a / g_m;
-        unsigned __int128 temp_m = g_m;
-        g_m = g_a % g_m;
-        g_a = temp_m;
-
-        __int128 temp_y = y;
-        y = x - static_cast<__int128>(q) * y;
-        x = temp_y;
-    }
-
-    if (g_a != 1) {
-        return 0; // Числа не взаимно просты, обратного элемента не существует
-    }
-
-    if (x < 0) {
-        x += static_cast<__int128>(m0);
-    }
-
-    success = true;
-    return U128(static_cast<uint64_t>(x), static_cast<uint64_t>(x >> 64));
-
-#else
-    // --- 2. НАДЕЖНЫЙ КРОСС ПЛАТФОРМЕННЫЙ FALLBACK ДЛЯ MSVC ---
-    // Считаем на чистом U128, убирая тяжелый знаковый класс I128 из деления
+    // Считаем на чистом U128 с отдельным флагом знака, без знакового
+    // переполнения __int128: коэффициенты Безу могут не помещаться в __int128.
     U128 m0 = m;
     U128 y = 0;
     U128 x = 1;
@@ -155,7 +118,6 @@ U128 modular_inverse(U128 a, U128 m, bool &success)
 
     success = true;
     return x;
-#endif
 }
 
 std::pair<U128, U128> ferma_method(U128 x)

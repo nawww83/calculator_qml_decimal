@@ -87,10 +87,10 @@ struct gens {
     const u32 j1 = 3;
     const u32 i2 = 2;
     const u32 j2 = 1;
-    u32 x1;
-    u32 x2;
-    u32 x3;
-    u32 x4;
+    u32 x1 = 1;
+    u32 x2 = 1;
+    u32 x3 = 1;
+    u32 x4 = 1;
 public:
     constexpr gens(): gp1(K1)
         , gp2(K2)
