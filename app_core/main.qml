@@ -394,7 +394,7 @@ Window {
 
     Dialog {
         id: dialog
-        title: qsTr("Настройки")
+        title: qsTr("Точность отображения")
         modal: true
         width: 360
         padding: 16
@@ -415,7 +415,7 @@ Window {
             spacing: 10
 
             Text {
-                text: qsTr("Настройки")
+                text: qsTr("Точность отображения")
                 font.pixelSize: 15
                 font.bold: true
                 color: "#3a352c"
@@ -471,6 +471,7 @@ Window {
             newDecimalWidthInput.text = root.userWidth
             newDecimalWidthInput.focus = true
         }
+        onClosed: input.forceActiveFocus()
     }
 
     // Подсказка «клавиша + описание». Клавиша рисуется в рамке — так подсказка
@@ -561,6 +562,11 @@ Window {
 
         readonly property color faceText: lightFace ? "#22262a" : "#f2f6f8"
 
+        // Множитель размера надписи для отдельных клавиш (например, eˣ).
+        property real textScale: 1.0
+        // Разметка надписи для клавиш со своим начертанием (например, e<sup>x</sup>).
+        property bool richText: false
+
         text: ""
         focusPolicy: Qt.NoFocus
         padding: 0
@@ -579,8 +585,10 @@ Window {
 
         contentItem: Text {
             text: key.text
+            textFormat: key.richText ? Text.RichText : Text.PlainText
             font.family: root.uiFont
-            font.pixelSize: key.compact ? 16 : (key.text.length > 3 ? 18 : 23)
+            font.pixelSize: (key.compact ? 16 : (key.text.length > 3 ? 18 : 23))
+                            * key.textScale
             font.weight: key.lightFace ? Font.Normal : Font.DemiBold
             color: key.active ? "#ffd98a" : key.faceText
             horizontalAlignment: Text.AlignHCenter
@@ -778,11 +786,36 @@ Window {
                             ToolTip.delay: 400
                         }
 
-                        Text {
-                            text: "DEC " + root.userWidth
-                            font.family: root.monoFont
-                            font.pixelSize: 11
-                            color: "#354a32"
+                        // Индикатор точности одновременно служит кнопкой:
+                        // клик по нему открывает выбор знаков после запятой.
+                        Rectangle {
+                            implicitWidth: decLabel.implicitWidth + 10
+                            implicitHeight: 16
+                            radius: 2
+                            color: decMouse.containsMouse ? "#3d5539" : "transparent"
+                            border.width: 1
+                            border.color: "#6b7d63"
+
+                            Text {
+                                id: decLabel
+                                anchors.centerIn: parent
+                                text: "DEC " + root.userWidth
+                                font.family: root.monoFont
+                                font.pixelSize: 11
+                                color: decMouse.containsMouse ? "#dcebd2" : "#354a32"
+                            }
+
+                            MouseArea {
+                                id: decMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: dialog.open()
+                            }
+
+                            ToolTip.visible: decMouse.containsMouse
+                            ToolTip.text: qsTr("Точность отображения: знаков после запятой")
+                            ToolTip.delay: 500
                         }
 
                         // Переключатель режимов округления как на бухгалтерском калькуляторе:
@@ -931,16 +964,8 @@ Window {
                                 AppCore.process(Operations.OperationEnums.CLEAR_ALL, input.text);
                                 event.accepted = true;
                             }
-                            if (event.key === Qt.Key_S &&
-                                (event.modifiers & Qt.ControlModifier) !== 0) {
-                                dialog.open()
-                                event.accepted = true;
-                            }
                         }
                         Keys.onReleased: event => {
-                            // Не сбрасываем модификаторы в непереносимый флаг:
-                            // Ctrl+S открывает диалог и забирает фокус, а состояние
-                            // берём из самого события.
                             root.normalizeInputText()
                         }
                     }
@@ -1028,16 +1053,18 @@ Window {
                               hint: qsTr("Возведение в степень") },
                             { label: "\u33d1", op: Operations.OperationEnums.LN,
                               hint: qsTr("Натуральный логарифм") },
-                            { label: "\u212f\u02e3", op: Operations.OperationEnums.EXP,
-                              hint: qsTr("Экспонента") },
+                            { label: "e<sup>x</sup>", op: Operations.OperationEnums.EXP,
+                              textScale: 1.25, richText: true, hint: qsTr("Экспонента") },
                             { label: "C", op: Operations.OperationEnums.CLEAR_ALL, role: "clear",
-                              hint: qsTr("Сброс / Остановка расчета") }
+                              textScale: 1.3, hint: qsTr("Сброс / Остановка расчета") }
                         ]
 
                         delegate: CalcKey {
                             text: modelData.label
                             role: modelData.role || "operator"
                             compact: true
+                            textScale: modelData.textScale || 1.0
+                            richText: modelData.richText || false
                             hint: modelData.hint
                             onClicked: AppCore.process(modelData.op, input.text)
                         }
@@ -1173,62 +1200,161 @@ Window {
             }
         }
 
-        // Пустое место отжимает подсказки к нижнему краю окна.
+        // Пустое место отжимает нижнюю панель к краю окна.
         Item { Layout.fillHeight: true }
 
-        // Подсказки по горячим клавишам: две строки по три ячейки.
-        // Справа оставлено место под кнопки «История» и «123».
-        GridLayout {
-            id: help
+        // Нижняя панель: подсказки и ссылка слева, кнопки панелей справа.
+        Rectangle {
             Layout.fillWidth: true
-            Layout.leftMargin: 14
-            Layout.rightMargin: 158
-            Layout.bottomMargin: 10
-            columns: 3
-            columnSpacing: 14
-            rowSpacing: 3
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Layout.bottomMargin: 6
+            Layout.preferredHeight: 46
+            radius: 8
+            color: "#252a2f"
+            border.width: 1
+            border.color: "#171a1d"
 
-            Hint {
-                Layout.fillWidth: true
-                key: "Shift+\u2212"
-                description: qsTr("смена знака")
-            }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 8
+                spacing: 12
 
-            Hint {
-                Layout.fillWidth: true
-                key: "Esc"
-                description: qsTr("сброс")
-            }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 2
 
-            Hint {
-                Layout.fillWidth: true
-                key: "Ctrl+S"
-                description: qsTr("точность отображения")
-            }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
 
-            Hint {
-                Layout.fillWidth: true
-                key: "123"
-                description: qsTr("экранная клавиатура")
-            }
+                        Hint {
+                            key: "Shift+\u2212"
+                            description: qsTr("смена знака")
+                        }
 
-            Hint {
-                Layout.fillWidth: true
-                key: qsTr("История")
-                description: qsTr("журнал операций")
-            }
+                        Hint {
+                            key: "Esc"
+                            description: qsTr("сброс")
+                        }
 
-            Label {
-                Layout.fillWidth: true
-                font.pixelSize: 12
-                color: "#aeb6bd"
-                textFormat: Text.RichText
-                text: "<a href=\"https://github.com/nawww83/calculator_qml_decimal\" style=\"color:#7fb3e0;text-decoration:none\">See github: nawww83</a>"
-                onLinkActivated: link => Qt.openUrlExternally(link)
-                MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.NoButton
-                    cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        Hint {
+                            key: "DEC"
+                            description: qsTr("точность (клик по DEC)")
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        font.pixelSize: 12
+                        color: "#aeb6bd"
+                        textFormat: Text.RichText
+                        text: "<a href=\"https://github.com/nawww83/calculator_qml_decimal\" style=\"color:#7fb3e0;text-decoration:none\">See github: nawww83</a>"
+                        onLinkActivated: link => Qt.openUrlExternally(link)
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.NoButton
+                            cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        }
+                    }
+                }
+
+                Row {
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 6
+
+                    Button {
+                        id: historyToggle
+                        text: qsTr("История")
+                        font.pixelSize: 13
+                        padding: 0
+                        width: 78
+                        height: 28
+                        checkable: true
+                        checked: root.historyOpen
+                        focusPolicy: Qt.NoFocus
+
+                        ToolTip.visible: hovered
+                        ToolTip.text: root.historyOpen ? qsTr("Скрыть историю операций")
+                                                       : qsTr("Показать историю операций")
+
+                        contentItem: Text {
+                            text: historyToggle.text
+                            font: historyToggle.font
+                            color: historyToggle.checked ? "#1e2a1a" : "#dfe5ea"
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        background: Rectangle {
+                            radius: 5
+                            border.width: 1
+                            border.color: historyToggle.checked ? "#5d6f4f" : "#262b30"
+                            gradient: Gradient {
+                                GradientStop {
+                                    position: 0.0
+                                    color: historyToggle.checked ? "#c3d3b4" : "#4e565e"
+                                }
+                                GradientStop {
+                                    position: 1.0
+                                    color: historyToggle.checked ? "#9db28c" : "#3b4249"
+                                }
+                            }
+                        }
+
+                        onCheckedChanged: {
+                            root.historyOpen = checked
+                            if (checked)
+                                historyView.positionViewAtEnd()
+                        }
+                    }
+
+                    Button {
+                        id: keypadToggle
+                        text: "123"
+                        font.pixelSize: 14
+                        font.bold: true
+                        padding: 0
+                        width: 48
+                        height: 28
+                        checkable: true
+                        checked: root.keypadOpen
+                        focusPolicy: Qt.NoFocus
+
+                        ToolTip.visible: hovered
+                        ToolTip.text: root.keypadOpen ? qsTr("Скрыть экранную клавиатуру")
+                                                      : qsTr("Показать экранную клавиатуру")
+
+                        // Текст задаём явно: в нажатом состоянии стиль делает его светлым,
+                        // и на светло-зелёном фоне «123» пропадает.
+                        contentItem: Text {
+                            text: keypadToggle.text
+                            font: keypadToggle.font
+                            color: keypadToggle.checked ? "#1e2a1a" : "#dfe5ea"
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        background: Rectangle {
+                            radius: 5
+                            border.width: 1
+                            border.color: keypadToggle.checked ? "#5d6f4f" : "#262b30"
+                            gradient: Gradient {
+                                GradientStop {
+                                    position: 0.0
+                                    color: keypadToggle.checked ? "#c3d3b4" : "#4e565e"
+                                }
+                                GradientStop {
+                                    position: 1.0
+                                    color: keypadToggle.checked ? "#9db28c" : "#3b4249"
+                                }
+                            }
+                        }
+
+                        onCheckedChanged: root.keypadOpen = checked
+                    }
                 }
             }
         }
@@ -1294,7 +1420,7 @@ Window {
                     { label: "\u00d7", action: "mul", row: 1, column: 3, role: "operator",
                       hint: qsTr("Умножение") },
                     { label: "C", action: "clear", row: 1, column: 4, role: "clear",
-                      hint: qsTr("Сброс / Остановка расчета") },
+                      textScale: 1.15, hint: qsTr("Сброс / Остановка расчета") },
 
                     { label: "1", action: "digit", row: 2, column: 0 },
                     { label: "2", action: "digit", row: 2, column: 1 },
@@ -1317,6 +1443,7 @@ Window {
                     id: keypadButton
                     text: modelData.label
                     role: modelData.role || "digit"
+                    textScale: modelData.textScale || 1.0
                     hint: modelData.hint || ""
                     Layout.row: modelData.row
                     Layout.column: modelData.column
@@ -1532,103 +1659,4 @@ Window {
         }
     } // historyPanel
 
-    // Кнопки-«ручки» для выдвижения клавиатуры и журнала операций.
-    Row {
-        anchors.right: parent.right
-        anchors.rightMargin: 10
-        anchors.top: mainPanel.bottom
-        anchors.topMargin: -34
-        spacing: 6
-
-        Button {
-            id: historyToggle
-            text: qsTr("История")
-            font.pixelSize: 13
-            padding: 0
-            width: 78
-            height: 28
-            checkable: true
-            checked: root.historyOpen
-            focusPolicy: Qt.NoFocus
-
-            ToolTip.visible: hovered
-            ToolTip.text: root.historyOpen ? qsTr("Скрыть историю операций")
-                                           : qsTr("Показать историю операций")
-
-            contentItem: Text {
-                text: historyToggle.text
-                font: historyToggle.font
-                color: historyToggle.checked ? "#1e2a1a" : "#dfe5ea"
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-            }
-
-            background: Rectangle {
-                radius: 5
-                border.width: 1
-                border.color: historyToggle.checked ? "#5d6f4f" : "#262b30"
-                gradient: Gradient {
-                    GradientStop {
-                        position: 0.0
-                        color: historyToggle.checked ? "#c3d3b4" : "#4e565e"
-                    }
-                    GradientStop {
-                        position: 1.0
-                        color: historyToggle.checked ? "#9db28c" : "#3b4249"
-                    }
-                }
-            }
-
-            onCheckedChanged: {
-                root.historyOpen = checked
-                if (checked)
-                    historyView.positionViewAtEnd()
-            }
-        }
-
-        Button {
-            id: keypadToggle
-            text: "123"
-            font.pixelSize: 14
-            font.bold: true
-            padding: 0
-            width: 48
-            height: 28
-            checkable: true
-            checked: root.keypadOpen
-            focusPolicy: Qt.NoFocus
-
-            ToolTip.visible: hovered
-            ToolTip.text: root.keypadOpen ? qsTr("Скрыть экранную клавиатуру")
-                                          : qsTr("Показать экранную клавиатуру")
-
-            // Текст задаём явно: в нажатом состоянии стиль делает его светлым,
-            // и на светло-зелёном фоне «123» пропадает.
-            contentItem: Text {
-                text: keypadToggle.text
-                font: keypadToggle.font
-                color: keypadToggle.checked ? "#1e2a1a" : "#dfe5ea"
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-            }
-
-            background: Rectangle {
-                radius: 5
-                border.width: 1
-                border.color: keypadToggle.checked ? "#5d6f4f" : "#262b30"
-                gradient: Gradient {
-                    GradientStop {
-                        position: 0.0
-                        color: keypadToggle.checked ? "#c3d3b4" : "#4e565e"
-                    }
-                    GradientStop {
-                        position: 1.0
-                        color: keypadToggle.checked ? "#9db28c" : "#3b4249"
-                    }
-                }
-            }
-
-            onCheckedChanged: root.keypadOpen = checked
-        }
-    }
 }
