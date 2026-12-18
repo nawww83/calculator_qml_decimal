@@ -203,3 +203,15 @@
 ## ℹ️ Другое
 
 Сборка приложения проверялась с библиотекой **Qt 6.11.1** под Windows 11.
+
+### Сборка через CMake
+
+Для сборки требуется CMake 3.21+ и Qt 6 (компоненты Core, Gui, Qml, Quick, QuickControls2).
+
+```bash
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.11.3/gcc_64 -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+Исполняемый файл будет в `build/app_core/calculator`, библиотека — в `build/calculus/`.
