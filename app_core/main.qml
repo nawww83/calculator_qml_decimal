@@ -1042,13 +1042,13 @@ Window {
                     Repeater {
                         model: [
                             { label: "\u002b", op: Operations.OperationEnums.ADD,
-                              hint: qsTr("Сложение") },
+                              textScale: 1.25, hint: qsTr("Сложение") },
                             { label: "\u2212", op: Operations.OperationEnums.SUB,
-                              hint: qsTr("Вычитание") },
+                              textScale: 1.25, hint: qsTr("Вычитание") },
                             { label: "\u00d7", op: Operations.OperationEnums.MULT,
-                              hint: qsTr("Умножение") },
+                              textScale: 1.25, hint: qsTr("Умножение") },
                             { label: "\u00f7", op: Operations.OperationEnums.DIV,
-                              hint: qsTr("Деление") },
+                              textScale: 1.25, hint: qsTr("Деление") },
                             { label: "\u005e", op: Operations.OperationEnums.POW,
                               hint: qsTr("Возведение в степень") },
                             { label: "\u33d1", op: Operations.OperationEnums.LN,
@@ -1410,7 +1410,7 @@ Window {
                     { label: "8", action: "digit", row: 0, column: 1 },
                     { label: "9", action: "digit", row: 0, column: 2 },
                     { label: "\u00f7", action: "div", row: 0, column: 3, role: "operator",
-                      hint: qsTr("Деление") },
+                      textScale: 1.25, hint: qsTr("Деление") },
                     { label: "\u2190", action: "backspace", row: 0, column: 4, role: "operator",
                       hint: qsTr("Удалить символ слева от курсора") },
 
@@ -1418,7 +1418,7 @@ Window {
                     { label: "5", action: "digit", row: 1, column: 1 },
                     { label: "6", action: "digit", row: 1, column: 2 },
                     { label: "\u00d7", action: "mul", row: 1, column: 3, role: "operator",
-                      hint: qsTr("Умножение") },
+                      textScale: 1.25, hint: qsTr("Умножение") },
                     { label: "C", action: "clear", row: 1, column: 4, role: "clear",
                       textScale: 1.15, hint: qsTr("Сброс / Остановка расчета") },
 
@@ -1426,7 +1426,7 @@ Window {
                     { label: "2", action: "digit", row: 2, column: 1 },
                     { label: "3", action: "digit", row: 2, column: 2 },
                     { label: "\u2212", action: "sub", row: 2, column: 3, role: "operator",
-                      hint: qsTr("Вычитание") },
+                      textScale: 1.25, hint: qsTr("Вычитание") },
                     { label: "=", action: "equal", row: 2, column: 4, rowSpan: 2,
                       role: "equal", hint: qsTr("Равно") },
 
@@ -1436,7 +1436,7 @@ Window {
                     { label: ",", action: "separator", row: 3, column: 2, role: "digitAlt",
                       hint: qsTr("Десятичный разделитель") },
                     { label: "\u002b", action: "add", row: 3, column: 3, role: "operator",
-                      hint: qsTr("Сложение") }
+                      textScale: 1.25, hint: qsTr("Сложение") }
                 ]
 
                 delegate: CalcKey {
