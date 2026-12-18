@@ -25,6 +25,10 @@ qt_add_resources(calculator "qml_resources"
 )
 
 if(WIN32)
+    # Без WIN32_EXECUTABLE MinGW линкует exe с подсистемой CONSOLE,
+    # и при запуске (в т.ч. через launch.cmd с `start`) появляется
+    # лишнее консольное окно.
+    set_target_properties(calculator PROPERTIES WIN32_EXECUTABLE TRUE)
     target_sources(calculator PRIVATE app.rc)
 
     add_custom_command(TARGET calculator POST_BUILD
