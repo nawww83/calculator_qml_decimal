@@ -30,9 +30,6 @@ else: unix:!android: target.path = /opt/$${TARGET}/bin
 HEADERS += \
     AppCore.h \
     controller.h \
-    observers.h \
-    stopper.h \
-    types.h \
     worker.h
 
 DISTFILES +=

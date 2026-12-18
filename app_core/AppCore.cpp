@@ -2,14 +2,11 @@
 
 #include <QRegularExpression>
 #include <QTime>
-#include <QVariantMap>
 
 #include "u128.hpp"
 #include "i128.hpp"
 
 #include <QSettings>
-#include <memory>
-#include <QTimer>
 
 /**
  * @brief Возвращает описание ошибки по коду ошибки.
@@ -54,29 +51,71 @@ static constexpr auto description = [](int operation) -> QString {
     }
 };
 
+HistoryModel::HistoryModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+}
+
+int HistoryModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : m_entries.size();
+}
+
+QVariant HistoryModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_entries.size())
+        return {};
+    const HistoryEntry &entry = m_entries.at(index.row());
+    switch (role) {
+    case TimeRole:     return entry.time;
+    case IdRole:       return entry.id;
+    case KindRole:     return entry.kind;
+    case HeadlineRole: return entry.headline;
+    case DetailRole:   return entry.detail;
+    case DurationRole: return entry.duration;
+    default:           return {};
+    }
+}
+
+QHash<int, QByteArray> HistoryModel::roleNames() const
+{
+    return {
+        { TimeRole, "time" },
+        { IdRole, "id" },
+        { KindRole, "kind" },
+        { HeadlineRole, "headline" },
+        { DetailRole, "detail" },
+        { DurationRole, "duration" }
+    };
+}
+
+void HistoryModel::appendEntry(const HistoryEntry &entry)
+{
+    if (m_entries.size() >= MAX_ROWS) {
+        beginRemoveRows(QModelIndex(), 0, 0);
+        m_entries.removeFirst();
+        endRemoveRows();
+    }
+    const int row = m_entries.size();
+    beginInsertRows(QModelIndex(), row, row);
+    m_entries.append(entry);
+    endInsertRows();
+}
+
+void HistoryModel::clear()
+{
+    if (m_entries.isEmpty())
+        return;
+    beginResetModel();
+    m_entries.clear();
+    endResetModel();
+}
+
 AppCore::AppCore(QObject *parent)
     : QObject(parent)
-    , m_requests(tp::BUFFER_SIZE)
-    , m_results(tp::BUFFER_SIZE)
 {
-    // Инициализация наблюдателей (теперь QApplication точно существует)
-    m_reqObs = std::make_unique<ro::RequestObserver>(
-        m_requests, &m_reqUsed, &m_reqFree, &m_controller
-        );
-
-    m_resObs = std::make_unique<ro::ResultObserver>(
-        m_results, &m_resUsed, &m_resFree
-        );
-
-    // Соединения сигналов
-    connect(&m_controller, &Controller::handle_results, this, &AppCore::handle_results);
-    connect(m_resObs.get(), &ro::ResultObserver::handleResults, this, &AppCore::handle_results_queue);
-
-    // Безопасный запуск потоков через очередь событий
-    QMetaObject::invokeMethod(this, [this](){
-        m_resObs->start();
-        m_reqObs->start();
-    }, Qt::QueuedConnection);
+    connect(&m_controller, &Controller::handle_results,
+            this, &AppCore::handle_results_queue);
 
     Reset();
 }
@@ -90,18 +129,10 @@ QString AppCore::formatDecimal(const dec_n::Decimal &value) const
 
 AppCore::~AppCore()
 {
-    // Сигнализируем об остановке вычислений напрямую (без очереди в поток Stopper).
+    // Сигнализируем об остановке вычислений: тяжёлый расчёт прервётся в рабочем потоке.
     u128::Globals::SetStop(true);
 
-    // Останавливаем наблюдателей
-    if (m_reqObs) m_reqObs->finish();
-    if (m_resObs) m_resObs->finish();
-
-    // Дожидаемся физического завершения
-    if (m_reqObs) m_reqObs->wait();
-    if (m_resObs) m_resObs->wait();
-
-    // Завершаем потоки внутри контроллера
+    // Останавливаем и дожидаемся рабочего потока.
     m_controller.quit();
 }
 
@@ -122,10 +153,6 @@ void AppCore::Reset() {
 
 void AppCore::DoWork(dec_n::Decimal value, int operation)
 {
-    // Новый запрос не должен наследовать флаг остановки от предыдущей операции.
-    // Нажатие «Стоп» после этого места дойдет до расчета и не будет затёрто.
-    u128::Globals::SetStop(false);
-
     // 1. Предварительная настройка регистров (Логика состояний)
     // Рандом не зависит от текущих значений в регистрах
     if (operation != OperationEnums::RANDINT && operation != OperationEnums::RANDINT64) {
@@ -145,7 +172,7 @@ void AppCore::DoWork(dec_n::Decimal value, int operation)
     }
 
     // 2. Инкремент индекса запроса
-    mRequestIdx = (mRequestIdx + 1) % tp::BUFFER_SIZE;
+    mRequestIdx = (mRequestIdx + 1) % REQUEST_SLOTS;
 
     // СТАРТ ТАЙМЕРА для конкретного ID
     mTimers[mRequestIdx].start();
@@ -175,12 +202,9 @@ void AppCore::DoWork(dec_n::Decimal value, int operation)
                         detail, mRequestIdx);
     }
 
-    // 4. Формирование вектора и отправка в очередь
+    // 4. Отправка операции в фоновый поток (без промежуточных очередей).
     QVector<dec_n::Decimal> request_vector { mRegister[1], mRegister[0] };
-
-    m_reqFree.acquire();
-    m_requests[mRequestIdx] = { operation, request_vector, mGeneration };
-    m_reqUsed.release();
+    emit m_controller.operate(operation, request_vector, mRequestIdx, mGeneration);
 }
 
 void AppCore::process(int requested_operation, QString input_value)
@@ -452,28 +476,6 @@ void AppCore::process(int requested_operation, QString input_value)
     DoWork(val, mCurrentOperation);
 }
 
-void AppCore::handle_results(int err, int operation, QVector<dec_n::Decimal> res, int generation)
-{
-    // 1. Обновляем регистр (Guard Clause для читаемости).
-    // Результат устаревшего поколения не должен затирать регистры нового расчета.
-    if (generation == mGeneration &&
-        operation != OperationEnums::RANDINT &&
-        operation != OperationEnums::RANDINT64 && !res.isEmpty()) {
-        mRegister[1] = res.first();
-    }
-
-    // 2. Управление индексами и семафорами
-    m_resFree.acquire();
-
-    mResultIdx = (mResultIdx + 1) % tp::BUFFER_SIZE;
-
-    // Используем std::move, если QVector больше не нужен в этой области видимости,
-    // чтобы не копировать глубокие данные Decimal.
-    m_results[mResultIdx] = { err, operation, std::move(res), generation };
-
-    m_resUsed.release();
-}
-
 void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decimal> res, int id, int generation)
 {
     // Результат устаревшего запроса (после сброса/отмены) не должен попадать в UI.
@@ -660,28 +662,20 @@ void AppCore::addHistoryEntry(const QString &kind, const QString &headline,
                               const QString &detail, int id,
                               const QString &duration)
 {
-    QVariantMap entry;
-    entry.insert(QStringLiteral("time"), QTime::currentTime().toString("HH:mm:ss.zzz"));
-    entry.insert(QStringLiteral("id"), id);
-    entry.insert(QStringLiteral("kind"), kind);
-    entry.insert(QStringLiteral("headline"), headline);
-    entry.insert(QStringLiteral("detail"), detail);
-    entry.insert(QStringLiteral("duration"), duration);
+    HistoryEntry entry;
+    entry.time = QTime::currentTime().toString("HH:mm:ss.zzz");
+    entry.id = id;
+    entry.kind = kind;
+    entry.headline = headline;
+    entry.detail = detail;
+    entry.duration = duration;
 
-    m_history.append(entry);
-    while (m_history.size() > MAX_HISTORY_SIZE)
-        m_history.removeFirst();
-
-    emit historyChanged();
+    m_history.appendEntry(entry);
 }
 
 void AppCore::clearHistory()
 {
-    if (m_history.isEmpty())
-        return;
-
     m_history.clear();
-    emit historyChanged();
 }
 
 void AppCore::memoryStore(const QString &input_value)

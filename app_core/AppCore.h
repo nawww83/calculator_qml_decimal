@@ -2,13 +2,11 @@
 
 #include "controller.h"
 #include "decimal.h"
+#include <QAbstractListModel>
 #include <QElapsedTimer>
-#include "observers.h"
-#include "types.h"
+#include <QHash>
 #include <QString>
-#include <QVariant>
-#include <QVariantList>
-#include <QSemaphore>
+#include <QVector>
 
 namespace dec_n { class Decimal; }
 
@@ -63,6 +61,53 @@ enum Errors {
 };
 
 /**
+ * @brief Одна запись журнала операций.
+ */
+struct HistoryEntry {
+    QString time;
+    int id = -1;
+    QString kind;
+    QString headline;
+    QString detail;
+    QString duration;
+};
+
+/**
+ * @brief Инкрементальная модель истории для ListView.
+ *
+ * Вместо переотправки всего QVariantList при каждой записи сообщает
+ * ListView только о добавленной/удалённой строке — повторные операции
+ * не перестраивают весь список делегатов.
+ */
+class HistoryModel : public QAbstractListModel
+{
+    Q_OBJECT
+public:
+    enum Role {
+        TimeRole = Qt::UserRole + 1,
+        IdRole,
+        KindRole,
+        HeadlineRole,
+        DetailRole,
+        DurationRole
+    };
+
+    static constexpr int MAX_ROWS = 500;
+
+    explicit HistoryModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void appendEntry(const HistoryEntry &entry);
+    void clear();
+
+private:
+    QVector<HistoryEntry> m_entries;
+};
+
+/**
  * @brief Основной класс приложения (бизнес-логика).
  * Связывается с пространством QML для отображения GUI.
  * Связывается с "Наблюдателями" для формирования/обработки потока
@@ -73,7 +118,7 @@ class AppCore : public QObject
     Q_OBJECT
     Q_PROPERTY(int userDisplayWidth READ userDisplayWidth NOTIFY changeDecimalWidth)
     Q_PROPERTY(int roundingMode READ roundingMode NOTIFY roundingModeChanged)
-    Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
+    Q_PROPERTY(QAbstractListModel* history READ history CONSTANT)
     Q_PROPERTY(bool memoryUsed READ memoryUsed NOTIFY memoryChanged)
     Q_PROPERTY(QString memoryText READ memoryText NOTIFY memoryChanged)
 
@@ -93,7 +138,10 @@ public:
         static_cast<int>(dec_n::RoundingMode::HALF_UP);
 
     // Максимальное количество строк истории, хранимых в памяти.
-    static constexpr int MAX_HISTORY_SIZE = 500;
+    static constexpr int MAX_HISTORY_SIZE = HistoryModel::MAX_ROWS;
+
+    // Количество слотов для идентификаторов запросов и таймеров.
+    static constexpr int REQUEST_SLOTS = 256;
 
     int userDisplayWidth() const { return m_userDisplayWidth; }
 
@@ -103,10 +151,9 @@ public:
     int roundingMode() const { return m_roundingMode; }
 
     /**
-     * @brief История операций для отображения в QML.
-     * Каждая запись — QVariantMap с полями time, id, kind, headline, detail.
+     * @brief Инкрементальная модель истории операций для QML ListView.
      */
-    QVariantList history() const { return m_history; }
+    QAbstractListModel *history() const { return const_cast<HistoryModel *>(&m_history); }
 
     /**
      * @brief Признак того, что в памяти калькулятора есть число.
@@ -174,11 +221,6 @@ signals:
     void changeDecimalWidth(int width);
 
     /**
-     * @brief История операций изменилась.
-     */
-    void historyChanged();
-
-    /**
      * @brief Содержимое памяти калькулятора изменилось.
      */
     void memoryChanged();
@@ -199,13 +241,8 @@ public slots:
     void process(int requested_operation, QString input_value="");
 
     /**
-     * @brief Обработать пришедший из контроллера результат и положить в очередь.
-     */
-    void handle_results(int, int, QVector< dec_n::Decimal >, int generation);
-
-    /**
-     * @brief Обработать находящийся в очереди результат: отдать в GUI.
-     * @param id Идентификатор запроса/ответа в очереди.
+     * @brief Обработать результат из фонового потока и обновить GUI.
+     * @param id Идентификатор запроса/ответа.
      * @param generation Поколение запроса (устаревшие результаты отбрасываются).
      */
     void handle_results_queue(int, int, QVector< dec_n::Decimal >, int id, int generation);
@@ -306,11 +343,6 @@ protected:
     int mRequestIdx = 0;
 
     /**
-     * @brief Текущий индекс ответа (результата).
-     */
-    int mResultIdx = 0;
-
-    /**
      * @brief Поколение запросов; увеличивается при сбросе/отмене,
      * чтобы отбросить результаты уже неактуальных вычислений.
      */
@@ -353,27 +385,16 @@ private:
                          const QString &detail = QString(), int id = -1,
                          const QString &duration = QString());
 
-    // Порядок объявления важен: семафоры и буферы должны быть выше обсерверов
-    QSemaphore m_reqFree{tp::BUFFER_SIZE};
-    QSemaphore m_reqUsed{0};
-    QSemaphore m_resFree{tp::BUFFER_SIZE};
-    QSemaphore m_resUsed{0};
-
-    QVector<tp::Request> m_requests;
-    QVector<tp::Result> m_results;
-
-    // Объекты управления
+    // Один фоновый поток для тяжёлых операций (факторизация и т.п.).
     Controller m_controller;
-    std::unique_ptr<ro::RequestObserver> m_reqObs;
-    std::unique_ptr<ro::ResultObserver> m_resObs;
 
     int m_userDisplayWidth = DEFAULT_DISPLAY_WIDTH;
 
     /**
      * @brief История операций для QML.
      */
-    QVariantList m_history;
+    HistoryModel m_history;
 
-    QElapsedTimer mTimers[tp::BUFFER_SIZE]; // Массив таймеров по размеру буфера запросов
+    QElapsedTimer mTimers[REQUEST_SLOTS];
 };
 

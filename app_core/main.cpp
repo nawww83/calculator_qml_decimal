@@ -1,3 +1,4 @@
+#include <QFont>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 
@@ -14,7 +15,21 @@ int main(int argc, char *argv[])
     QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
 #endif
 
+    // На X11 штатный потоковый render loop Qt Quick при уменьшении высоты окна
+    // на один кадр показывает смещённое содержимое (мерцание при сворачивании
+    // панелей). Для небольшого интерфейса достаточно однопоточного render loop.
+    if (!qEnvironmentVariableIsSet("QSG_RENDER_LOOP"))
+        qputenv("QSG_RENDER_LOOP", "basic");
+
     QGuiApplication app(argc, argv);
+
+    // На Linux используем Noto Sans как системный шрифт приложения (диалоги,
+    // подсказки и элементы без явного семейства). На Windows остаётся Segoe UI.
+#ifdef Q_OS_LINUX
+    QFont linuxFont = QGuiApplication::font();
+    linuxFont.setFamilies({QStringLiteral("Noto Sans"), QStringLiteral("DejaVu Sans")});
+    QGuiApplication::setFont(linuxFont);
+#endif
 
     // Принудительно устанавливаем стиль, поддерживающий кастомизацию
     QQuickStyle::setStyle("Basic");

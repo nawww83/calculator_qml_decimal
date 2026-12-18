@@ -5,7 +5,7 @@
 
 /**
  * @brief Класс "Контроллер", запускающий "Работника" в отдельном потоке.
- * Является связующим звеном между "Наблюдателем" приложения и библиотечной функцией.
+ * Выполняет вычисления в одном фоновом потоке, не блокируя интерфейс.
  */
 class Controller : public QObject
 {
@@ -15,10 +15,6 @@ class Controller : public QObject
      */
     QThread workerThread;
 
-    /**
-     * @brief Поток для остановки расчетов.
-     */
-    QThread stopThread;
 public:
     /**
      * @brief Конструктор.
@@ -28,29 +24,17 @@ public:
     void quit() {
         workerThread.quit();
         workerThread.wait();
-        stopThread.quit();
-        stopThread.wait();
     }
 
 signals:
     /**
      * @brief Сигнализирует "Работнику" о запросе на выполнение.
      */
-    void operate(int, QVector<dec_n::Decimal>, int);
+    void operate(int, QVector<dec_n::Decimal>, int id, int generation);
 
     /**
-     * @brief Сигнализирует "Наблюдателю" приложения о готовности результата.
+     * @brief Сигнализирует приложению о готовности результата.
      */
-    void handle_results(int, int, QVector<dec_n::Decimal>, int);
-
-    /**
-     * @brief Сигнал синхронизации количества знаков после запятой для Decimal в пространстве библиотеки.
-     */
-    void sync_decimal_width(int);
-
-    /**
-     * @brief Остановить текущее вычисление разово.
-     */
-    void stop_calculation();
+    void handle_results(int, int, QVector<dec_n::Decimal>, int id, int generation);
 };
 

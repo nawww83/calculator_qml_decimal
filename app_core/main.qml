@@ -19,7 +19,7 @@ Window {
     readonly property int rareOpsHeight: 58
     readonly property int historyHeight: 190
 
-    // Клавиатура и редкие операции выдвигаются: окно растёт вместе с ними.
+    // Клавиатура и редкие операции выдвигаются внутри окна.
     property bool keypadOpen: false
     property real keypadReveal: keypadOpen ? keypadHeight : 0
 
@@ -29,6 +29,18 @@ Window {
     // История операций: выдвижная панель внизу окна, под экранной клавиатурой.
     property bool historyOpen: false
     property real historyReveal: historyOpen ? historyHeight : 0
+
+    // Пока панель открыта или ещё доигрывает анимация закрытия, окно
+    // остаётся развёрнутым. Размер окна меняется один раз на переключение,
+    // а не на каждом кадре анимации: частые нативные resize дают рывки,
+    // особенно через композитор Windows/X11.
+    readonly property bool keypadShown: keypadOpen || keypadReveal > 0
+    readonly property bool rareOpsShown: rareOpsOpen || rareOpsReveal > 0
+    readonly property bool historyShown: historyOpen || historyReveal > 0
+    readonly property int targetHeight: collapsedHeight
+                                       + (rareOpsShown ? rareOpsHeight : 0)
+                                       + (keypadShown ? keypadHeight : 0)
+                                       + (historyShown ? historyHeight : 0)
 
     Behavior on keypadReveal {
         NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
@@ -42,12 +54,11 @@ Window {
         NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
     }
 
-    height: collapsedHeight + Math.round(rareOpsReveal) + Math.round(keypadReveal)
-            + Math.round(historyReveal)
-    maximumHeight: collapsedHeight
-                   + ((keypadOpen || keypadReveal > 0) ? keypadHeight : 0)
-                   + ((rareOpsOpen || rareOpsReveal > 0) ? rareOpsHeight : 0)
-                   + ((historyOpen || historyReveal > 0) ? historyHeight : 0)
+    // Предел задаём сразу максимальный: тогда при открытии панели WM не
+    // обрезает новый height старым лимитом, а размер окна меняется одним
+    // присваиванием (один нативный resize за переключение).
+    height: targetHeight
+    maximumHeight: collapsedHeight + keypadHeight + rareOpsHeight + historyHeight
     maximumWidth: width
     minimumHeight: collapsedHeight
     minimumWidth: width
@@ -59,11 +70,11 @@ Window {
     // --- Оформление «бухгалтерского» настольного калькулятора ---------------
 
     readonly property string uiFont: Qt.platform.os === "windows" ? "Segoe UI"
-                                                                 : "DejaVu Sans"
+                                                                 : "Noto Sans"
     readonly property string monoFont: Qt.platform.os === "windows" ? "Consolas"
-                                                                     : "DejaVu Sans Mono"
+                                                                     : "Noto Sans Mono"
     readonly property string lcdFont: Qt.platform.os === "windows" ? "Lucida Console"
-                                                                    : "DejaVu Sans Mono"
+                                                                    : "Noto Sans Mono"
 
     // Индикатор памяти в дисплее. Само число хранит AppCore — с полной
     // точностью, а не в виде округленного текста на экране.
@@ -483,10 +494,10 @@ Window {
                 id: keyText
                 anchors.centerIn: parent
                 text: hint.key
-                font.family: Qt.platform.os === "windows" ? "Consolas" : "DejaVu Sans Mono"
-                font.pixelSize: 11
+                font.family: root.monoFont
+                font.pixelSize: 12
                 font.bold: true
-                color: "#e6ebef"
+                color: "#eef2f5"
             }
         }
 
@@ -494,7 +505,7 @@ Window {
             Layout.alignment: Qt.AlignVCenter
             text: hint.description
             font.pixelSize: 12
-            color: "#aeb6bd"
+            color: "#c2cad0"
         }
     }
 
@@ -568,8 +579,8 @@ Window {
 
         contentItem: Text {
             text: key.text
-            font.family: Qt.platform.os === "windows" ? "Segoe UI" : "DejaVu Sans"
-            font.pixelSize: key.compact ? 15 : (key.text.length > 3 ? 17 : 22)
+            font.family: root.uiFont
+            font.pixelSize: key.compact ? 16 : (key.text.length > 3 ? 18 : 23)
             font.weight: key.lightFace ? Font.Normal : Font.DemiBold
             color: key.active ? "#ffd98a" : key.faceText
             horizontalAlignment: Text.AlignHCenter
@@ -623,6 +634,7 @@ Window {
     }
 
     ColumnLayout {
+        id: mainPanel
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
@@ -640,10 +652,10 @@ Window {
             Text {
                 text: "DECIMAL 128"
                 font.family: root.uiFont
-                font.pixelSize: 11
+                font.pixelSize: 12
                 font.bold: true
-                font.letterSpacing: 2.4
-                color: "#b9c2c9"
+                font.letterSpacing: 2.0
+                color: "#c6cfd6"
             }
 
             // Индикатор питания — маленький зелёный светодиод.
@@ -671,9 +683,9 @@ Window {
             Text {
                 text: "FINANCIAL DESK CALCULATOR"
                 font.family: root.uiFont
-                font.pixelSize: 9
-                font.letterSpacing: 1.4
-                color: "#77828b"
+                font.pixelSize: 10
+                font.letterSpacing: 1.1
+                color: "#8e99a2"
             }
         }
 
@@ -738,20 +750,20 @@ Window {
                         spacing: 10
 
                         Rectangle {
-                            implicitWidth: 18
-                            implicitHeight: 14
+                            implicitWidth: 20
+                            implicitHeight: 16
                             radius: 2
                             color: root.memoryUsed ? "#26402a" : "transparent"
                             border.width: 1
-                            border.color: "#7e8f76"
+                            border.color: "#6b7d63"
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "M"
                                 font.family: root.monoFont
-                                font.pixelSize: 9
+                                font.pixelSize: 10
                                 font.bold: true
-                                color: root.memoryUsed ? "#dcebd2" : "#8a9a82"
+                                color: root.memoryUsed ? "#dcebd2" : "#435540"
                             }
 
                             MouseArea {
@@ -769,8 +781,8 @@ Window {
                         Text {
                             text: "DEC " + root.userWidth
                             font.family: root.monoFont
-                            font.pixelSize: 10
-                            color: "#5f7059"
+                            font.pixelSize: 11
+                            color: "#354a32"
                         }
 
                         // Переключатель режимов округления как на бухгалтерском калькуляторе:
@@ -783,8 +795,8 @@ Window {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "ROUND"
                                 font.family: root.monoFont
-                                font.pixelSize: 8
-                                color: "#5f7059"
+                                font.pixelSize: 9
+                                color: "#354a32"
                             }
 
                             Repeater {
@@ -798,28 +810,28 @@ Window {
                                 ]
 
                                 delegate: Rectangle {
-                                    width: modelData.label.length > 1 ? 30 : 18
-                                    height: 14
+                                    width: modelData.label.length > 1 ? 32 : 20
+                                    height: 16
                                     radius: 2
                                     color: root.roundingMode === modelData.mode
                                            ? "#3d5539" : "transparent"
                                     border.width: 1
-                                    border.color: "#7e8f76"
+                                    border.color: "#6b7d63"
 
                                     Text {
                                         anchors.centerIn: parent
                                         text: modelData.label
                                         font.family: root.monoFont
-                                        font.pixelSize: modelData.label.length > 1 ? 8 : 9
+                                        font.pixelSize: modelData.label.length > 1 ? 9 : 10
                                         font.bold: root.roundingMode === modelData.mode
                                         color: root.roundingMode === modelData.mode
-                                               ? "#dcebd2" : "#5f7059"
+                                               ? "#dcebd2" : "#354a32"
                                     }
 
                                     MouseArea {
                                         anchors.fill: parent
                                         hoverEnabled: true
-                                        ToolTip.visible: hovered
+                                        ToolTip.visible: containsMouse
                                         ToolTip.text: modelData.hint
                                         ToolTip.delay: 500
                                         onClicked: {
@@ -847,6 +859,7 @@ Window {
                         text: ""
                         font.family: root.lcdFont
                         font.pixelSize: root.displayFontSize
+                        font.weight: Font.Medium
                         font.letterSpacing: 1
                         color: "#1c3320"
                         horizontalAlignment: TextInput.AlignRight
@@ -953,15 +966,15 @@ Window {
 
                             // Декларативно привязываем цвет через формулу.
                             // Такая связь является реактивной и никогда не вызовет варнингов.
-                            color: isError ? "#8e2f22" : "#556b4f"
+                            color: isError ? "#8e2f22" : "#3f563b"
                         }
 
                         Text {
                             text: "128-BIT"
                             font.family: root.monoFont
-                            font.pixelSize: 9
-                            font.letterSpacing: 1
-                            color: "#6d7f66"
+                            font.pixelSize: 10
+                            font.letterSpacing: 0.6
+                            color: "#4a5e45"
                         }
                     }
                 }
@@ -1113,7 +1126,6 @@ Window {
             id: rareOpsRow
             Layout.fillWidth: true
             Layout.preferredHeight: root.rareOpsReveal
-            visible: root.rareOpsReveal > 0
             clip: true
 
             Rectangle {
@@ -1228,14 +1240,18 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.historyReveal
+        anchors.bottomMargin: root.historyShown ? root.historyHeight : 0
         height: root.keypadReveal
         clip: true
-        visible: height > 0
 
         Rectangle {
-            anchors.fill: parent
-            anchors.margins: 1
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 1
+            anchors.rightMargin: 1
+            anchors.topMargin: 1
+            height: root.keypadHeight - 2
             radius: 8
             color: "#22262b"
             border.width: 1
@@ -1355,11 +1371,15 @@ Window {
         anchors.bottomMargin: 0
         height: root.historyReveal
         clip: true
-        visible: height > 0
 
         Rectangle {
-            anchors.fill: parent
-            anchors.margins: 1
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 1
+            anchors.rightMargin: 1
+            anchors.topMargin: 1
+            height: root.historyHeight - 2
             radius: 8
             color: "#f7f2e4"
             border.width: 1
@@ -1367,8 +1387,13 @@ Window {
         }
 
         ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 10
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            anchors.topMargin: 10
+            height: root.historyHeight - 20
             spacing: 6
 
             RowLayout {
@@ -1379,9 +1404,9 @@ Window {
                     text: qsTr("ЖУРНАЛ ОПЕРАЦИЙ")
                           + (historyView.count > 0 ? "  (" + historyView.count + ")" : "")
                     font.family: root.monoFont
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     font.bold: true
-                    font.letterSpacing: 1
+                    font.letterSpacing: 0.8
                     color: "#4a4438"
                     Layout.fillWidth: true
                 }
@@ -1389,7 +1414,7 @@ Window {
                 Button {
                     id: clearHistoryButton
                     text: qsTr("Очистить")
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     padding: 4
                     implicitWidth: 76
                     implicitHeight: 24
@@ -1433,7 +1458,7 @@ Window {
                 model: AppCore.history
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                onCountChanged: positionViewAtEnd()
+                onCountChanged: if (root.historyOpen) positionViewAtEnd()
 
                 delegate: Item {
                     id: historyEntry
@@ -1450,44 +1475,44 @@ Window {
                             spacing: 6
 
                             Label {
-                                text: modelData.time
-                                font.family: root.monoFont
-                                font.pixelSize: 10
-                                color: "#8b8474"
-                            }
-
-                            Label {
-                                visible: modelData.id >= 0
-                                text: "[ID: " + modelData.id + "]"
-                                font.family: root.monoFont
-                                font.pixelSize: 10
-                                color: "#8b8474"
-                            }
-
-                            Label {
-                                text: modelData.headline
+                                text: model.time
                                 font.family: root.monoFont
                                 font.pixelSize: 11
-                                color: root.historyColor(modelData.kind)
+                                color: "#6f6654"
+                            }
+
+                            Label {
+                                visible: model.id >= 0
+                                text: "[ID: " + model.id + "]"
+                                font.family: root.monoFont
+                                font.pixelSize: 11
+                                color: "#6f6654"
+                            }
+
+                            Label {
+                                text: model.headline
+                                font.family: root.monoFont
+                                font.pixelSize: 12
+                                color: root.historyColor(model.kind)
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
 
                             Label {
-                                visible: modelData.duration !== undefined
-                                         && modelData.duration !== ""
-                                text: "[" + modelData.duration + "]"
+                                visible: model.duration !== undefined
+                                         && model.duration !== ""
+                                text: "[" + model.duration + "]"
                                 font.family: root.monoFont
-                                font.pixelSize: 10
-                                color: "#8b8474"
+                                font.pixelSize: 11
+                                color: "#6f6654"
                             }
                         }
 
                         Label {
-                            visible: modelData.detail !== ""
-                            text: modelData.detail
+                            visible: model.detail !== ""
+                            text: model.detail
                             font.family: root.monoFont
-                            font.pixelSize: 10
+                            font.pixelSize: 11
                             color: "#5c5546"
                             wrapMode: Text.WrapAnywhere
                             Layout.fillWidth: true
@@ -1500,8 +1525,8 @@ Window {
                     visible: historyView.count === 0
                     text: qsTr("История пуста")
                     font.family: root.monoFont
-                    font.pixelSize: 12
-                    color: "#8b8474"
+                    font.pixelSize: 13
+                    color: "#6f6654"
                 }
             }
         }
@@ -1511,14 +1536,14 @@ Window {
     Row {
         anchors.right: parent.right
         anchors.rightMargin: 10
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.keypadReveal + root.historyReveal + 6
+        anchors.top: mainPanel.bottom
+        anchors.topMargin: -34
         spacing: 6
 
         Button {
             id: historyToggle
             text: qsTr("История")
-            font.pixelSize: 12
+            font.pixelSize: 13
             padding: 0
             width: 78
             height: 28
@@ -1564,7 +1589,7 @@ Window {
         Button {
             id: keypadToggle
             text: "123"
-            font.pixelSize: 13
+            font.pixelSize: 14
             font.bold: true
             padding: 0
             width: 48
