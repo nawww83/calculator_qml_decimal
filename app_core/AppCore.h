@@ -251,7 +251,7 @@ public slots:
      * @brief Запрос на изменение количества знаков после запятой у чисел Decimal.
      * @param width Количество знаков после запятой.
      */
-    void change_decimal_width(int width, bool quiet = false);
+    void change_decimal_width(int width);
 
     /**
      * @brief Установить режим округления отображения.
@@ -331,11 +331,6 @@ protected:
      * @brief Текущее состояние калькулятора.
      */
     int mState;
-
-    /**
-     * @brief Текущий код ошибки.
-     */
-    int mErrorCode;
 
     /**
      * @brief Текущий индекс запроса.

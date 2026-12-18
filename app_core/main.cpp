@@ -66,7 +66,7 @@ int main(int argc, char *argv[])
                           : AppCore::DEFAULT_ROUNDING_MODE;
 
     // Инициализируем AppCore пользовательской точностью и режимом округления
-    appCore.change_decimal_width(initial_width, true);
+    appCore.change_decimal_width(initial_width);
     appCore.setRoundingMode(initial_mode, QString());
 
     auto ctx = engine.rootContext();

@@ -3,7 +3,6 @@
 #include <cassert>   // assert
 #include <array>     // std::array
 #include <string>    // std::string
-#include <climits>   // CHAR_BIT
 #include <algorithm> // std::clamp
 #include "i128.hpp"    // I128
 #include "ubig.hpp"
@@ -13,11 +12,6 @@
 namespace dec_n {
 
 using namespace bignum::i128;
-
-constexpr int undigits(char d) {
-    if (d >= '0' && d <= '9') return d - '0';
-    return -1;
-}
 
 namespace chars {
     static const char minus_sign = '-';
@@ -408,10 +402,6 @@ public:
         }
         result.TransformToString();
         return result;
-    }
-
-    static constexpr int GetInternalWidth() {
-        return _Static::INTERNAL_WIDTH;
     }
 
     /**

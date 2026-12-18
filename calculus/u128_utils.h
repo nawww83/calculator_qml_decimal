@@ -5,7 +5,6 @@
 #include "u128_utils.hpp"
 #include <atomic>
 #include <map> // std::map
-#include <optional>
 #include <utility> // std::pair
 #include <vector>
 
@@ -125,33 +124,6 @@ inline U128 int_power(u64 x, int y)
 }
 
 /**
- * @brief Сложение двух чисел по заданному модулю.
- * @param x Сюда кладется результат (x + y) mod m.
- * @param y.
- * @param m Модуль.
- */
-inline void add_mod(U128& x, const U128& y, const U128& m)
-{
-    using namespace bignum;
-    using U256 = UBig<U128>;
-    auto z = U256{x} + U256{y};
-    x = (z / m).second;
-}
-
-/**
- * @brief Вычитание двух чисел по заданному модулю.
- * @param x Сюда кладется результат (x - y) mod m.
- * @param y.
- * @param m Модуль.
- */
-inline void sub_mod(U128& x, const U128& y, const U128& m)
-{
-    const bool is_normal = x >= y;
-    const auto z = is_normal ? x - y : y - x;
-    x = is_normal ? z % m : m - (z % m);
-}
-
-/**
  * @brief Умножение двух чисел по заданному модулю.
  * @param x Сюда кладется результат (x*y) mod m.
  * @param y.
@@ -168,7 +140,7 @@ inline void mult_mod(U128 &x, const U128 &y, const U128 &m)
     // Явно указываем компилятору тип делителя, совпадающий с шаблоном
     const U128 &divisor = m;
 
-    // Вызываем оператор деления. Так как divisor имеет тип U128 (который является ULOW для U256),
+    // Вызываем оператор деления UBig<U128> на Half=U128:
     // компилятор выберет быстрый детерминированный метод с обратной величиной.
     std::pair<U256, U128> res = z.operator/(divisor);
 
@@ -210,30 +182,6 @@ inline void square_add_mod(U128 &x, const U128 &y, const U128 &m)
 
     const U128 &divisor = m;
     std::pair<U256, U128> res = z.operator/(divisor);
-
-    x = res.second;
-}
-
-/**
- * @brief Умножение двух чисел с суммированием по заданному модулю.
- * @param x Число, возводимое в квадрат. Сюда кладется результат (x*y + z) mod m.
- * @param y Аддитивная компонента.
- * @param m Модуль.
- */
-inline void mult_add_mod(U128 &x, const U128 &y, const U128 &z, const U128 &m)
-{
-    using namespace bignum;
-    using U256 = UBig<U128>;
-
-    // 1. Вычисляем точное 256-битное произведение
-    U256 w = U256::mult_ext(x, y);
-
-    // 2. Безопасно прибавляем z без риска переполнения 256 бит
-    w += U256{z};
-
-    // 3. Вызываем быстрый оператор деления широкого на узкое (UBig / ULOW)
-    const U128 &divisor = m;
-    std::pair<U256, U128> res = w.operator/(divisor);
 
     x = res.second;
 }
@@ -478,31 +426,12 @@ inline T gcd(T x, T y)
 }
 
 /**
- * @brief Является ли число x квадратичным вычетом по модулю p.
- */
-inline bool is_quadratic_residue(const U128& x, const U128& p)
-{
-    return ::u128_utils::is_quadratic_residue(x, p);
-}
-
-/**
- * @brief Квадратный корень числа x по модулю p.
- */
-inline std::pair<U128, U128> sqrt_mod(const U128& x, const U128& p)
-{
-    return ::u128_utils::sqrt_mod(x, p);
-}
-
-/**
  * @brief Является ли число простым.
  * @param x Проверяемое число.
  * @param k Количество раундов теста Миллера-Рабина.
  * @return Да/нет. Если "да", то существует некоторая вероятность ошибки, зависящая от k.
  */
 bool is_prime(U128 x, int k);
-
-
-U128 modular_inverse(U128 a, U128 m, bool &success);
 
 /**
  * @brief Делит первое число на второе до "упора".
@@ -518,20 +447,6 @@ std::pair<U128, int> div_by_q(U128 &x, const U128& q);
  * @return Два множителя.
  */
 std::pair<U128, U128> ferma_method(U128 x);
-
-/**
- * @brief Алгоритм ро Полларда.
- * @param n Факторизуемое число.
- * @return Множитель.
- */
-U128 ro_pollard(const U128& n, std::optional<U128> limit);
-
-/**
- * @brief Факторизация числа.
- * @param x Факторизуемое число.
- * @return Результат разложения на простые множители {a prime number, a non-negative power}.
- */
-std::map<U128, int> factor_internal(U128 x);
 
 /**
  * @brief factor_parallel

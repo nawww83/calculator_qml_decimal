@@ -5,7 +5,6 @@
 #include "siqs.hpp"
 
 #include <functional>
-#include <optional>
 #include <vector>
 
 namespace u128::utils
@@ -61,63 +60,6 @@ bool is_prime(U128 x, int k)
             return false;
     }
     return true;
-}
-
-U128 modular_inverse(U128 a, U128 m, bool &success)
-{
-    success = false;
-    if (m == U128{1} || m == U128{0}) {
-        return 0;
-    }
-
-    // Считаем на чистом U128 с отдельным флагом знака, без знакового
-    // переполнения __int128: коэффициенты Безу могут не помещаться в __int128.
-    U128 m0 = m;
-    U128 y = 0;
-    U128 x = 1;
-    bool x_sign = false; // false = плюс, true = минус
-    bool y_sign = false;
-
-    while (a > 1) {
-        if (m == 0)
-            return U128{};
-
-        U128 q = a / m;
-        U128 temp_m = m;
-        m = a % m;
-        a = temp_m;
-
-        U128 temp_y = y;
-        bool temp_y_sign = y_sign;
-
-        // Вычисляем y = x - q * y с учетом знаков
-        U128 qy = q * y;
-        if (x_sign == y_sign) {
-            if (x >= qy) {
-                y = x - qy;
-                y_sign = x_sign;
-            } else {
-                y = qy - x;
-                y_sign = !x_sign;
-            }
-        } else {
-            y = x + qy;
-            y_sign = x_sign;
-        }
-
-        x = temp_y;
-        x_sign = temp_y_sign;
-    }
-
-    if (a != 1)
-        return 0;
-
-    if (x_sign && x > 0) {
-        x = m0 - x;
-    }
-
-    success = true;
-    return x;
 }
 
 std::pair<U128, U128> ferma_method(U128 x)
@@ -176,105 +118,6 @@ std::pair<U128, U128> ferma_method(U128 x)
         return std::make_pair(first_multiplier, x_sqrt + k + y_sqrt);
     }
     return std::make_pair(x, U128{1}); // По какой-то причине не раскладывается.
-}
-
-U128 ro_pollard(const U128& n, std::optional<U128> limit)
-{
-    if (n < 4) return n;
-    const bool has_limit = limit.has_value();
-    const U128 limit_val = has_limit ? *limit : 0;
-    U128 x = get_random_value_ab(1, n - 1);
-    auto y {x};
-    U128 d {1};
-    U128 i{0};
-    U128 c = get_random_value();
-    c = c % (n - 1);
-    c += 1;
-    while (d == 1) {
-        square_add_mod(x, c, n);
-        square_add_mod(y, c, n);
-        square_add_mod(y, c, n);
-        d = x >= y ? gcd(x - y, n) : gcd(y - x, n);
-        if (((i & 256) == 0) && Globals::LoadStop() ) // Проверка на стоп через каждые 256 отсчетов.
-            break;
-        if (has_limit && i >= limit_val)
-            break;
-        i++;
-    }
-    // При достижении лимита d == 1 (не делитель), а при удаче НОД мог сравняться с n.
-    // В обоих случаях сообщаем о неудаче, возвращая само число n.
-    if (d > 1 && d < n)
-        return d;
-    return n;
-}
-
-std::map<U128, int> factor_internal(U128 x)
-{
-    if (x == 0)
-        return {{x, 1}};
-    if (x == 1)
-        return {{x, 1}};
-
-    std::map<U128, int> result{};
-
-    // Быстрый статический кэш простых чисел до 65536
-    static const std::vector<unsigned> trial_primes = []() { return primes(65536u); }();
-
-    // Выделяем чистую степень числа
-    int global_power = 1;
-    U128 v = x;
-    for (;;) {
-        const U128 v_old = v;
-        for (unsigned p = 2; p <= v.bit_width(); ++p) {
-            const U128 vr = nroot(v, p);
-            if (v == int_power_fast(vr, p)) {
-                v = vr;
-                global_power *= p;
-                break;
-            }
-            if (vr < 2)
-                break;
-        }
-        if (v == v_old)
-            break;
-    }
-    x = v;
-
-    // Быстрое пробное деление
-    for (unsigned p : trial_primes) {
-        if (U128(p) * U128(p) > x)
-            break;
-
-        const auto &[div_p, successes] = div_by_q(x, p);
-        if (successes > 0) {
-            result[div_p] += successes;
-        }
-        if (x == U128{1})
-            break;
-    }
-
-    if (x > 1 && is_prime(x, 64)) {
-        result[x] += 1;
-        x = U128{1};
-    }
-
-    // ВНИМАНИЕ: Если x всё еще > 1, значит это тяжелое составное число.
-    // Вместо запуска Ленстры прямо здесь, мы возвращаем структуру, где
-    // остаточный элемент x помечен специальным флагом (например, power = 0),
-    // чтобы factor_parallel понял, что его нужно распараллелить.
-    if (x > 1) {
-        result[x] = 0;
-    }
-
-    // Применяем локальную степень к уже найденным на этом этапе делителям
-    if (global_power > 1) {
-        for (auto &[factor, power] : result) {
-            if (power > 0)
-                power *= global_power;
-        }
-    }
-
-    return result;
 }
 
 // Функция предварительной обработки (выполняется в один поток)

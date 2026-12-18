@@ -597,10 +597,8 @@ void AppCore::handle_results_queue(int err, int operation, QVector<dec_n::Decima
     }
 }
 
-void AppCore::change_decimal_width(int width, bool quiet)
+void AppCore::change_decimal_width(int width)
 {
-    Q_UNUSED(quiet);
-
     const int new_width = std::clamp(width, 0, 18);
     const bool is_changed = (m_userDisplayWidth != new_width);
     m_userDisplayWidth = new_width;

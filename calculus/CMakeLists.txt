@@ -19,7 +19,6 @@ add_library(calculus SHARED
     u128_utils.h
     u128_utils.hpp
     ubig.hpp
-    ulow.hpp
 )
 
 target_compile_definitions(calculus PRIVATE CALCULUS_LIBRARY)
